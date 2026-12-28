@@ -1,0 +1,258 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
+
+namespace PoETool;
+
+/// One modifier of an item, which can have several lines.
+class ItemMod(string kind)
+{
+    /// "explicit", "implicit", "fractured", "desecrated", "crafted", "enchant", "rune" or "skill".
+    public string Kind = kind;
+    public string? Side;
+    public int Tier;
+    /// Percent added by a catalyst.
+    public double Increase;
+    public List<StatLine> Lines = [];
+
+    private static readonly HashSet<string> Rolled = ["explicit", "fractured", "desecrated", "crafted"];
+    public bool IsRolled => Rolled.Contains(Kind);
+    public static bool GoTogether(string a, string b) => a == b || (Rolled.Contains(a) && Rolled.Contains(b));
+}
+
+/// Where a part of a total comes from.
+record StatSource(ItemMod Mod, StatLine Line, Roll? Part);
+
+/// Everything an item has of one modifier, added up.
+record StatTotal(Stat Stat, string Kind, List<StatSource> Sources)
+{
+    /// Null when the modifier has no number.
+    public Roll? Total => Sources.Count == 1 ? Sources[0].Part : Sources.Select(s => s.Part ?? new Roll(1, 1, 1)).Aggregate((a, b) => a + b);
+    public bool Dp => Stat.Dp || Sources.Any(s => s.Line.Stat.Ref == Stat.Ref && s.Line.Dp);
+}
+
+/// An item as the game copies it, with the details of its modifiers.
+partial class TradeItem
+{
+    public static readonly HashSet<string> Armours = ["Body Armour", "Boots", "Gloves", "Helmet", "Focus", "Buckler", "Shield", "Targe", "CrestShield"];
+    public static readonly HashSet<string> Weapons = ["Staff", "Sceptre", "Wand", "One Hand Axe", "One Hand Mace", "One Hand Sword", "Claw", "Dagger", "Spear",
+        "Flail", "Two Hand Axe", "Two Hand Mace", "Two Hand Sword", "Warstaff", "Talisman", "Bow", "Crossbow", "TrapTool"];
+    private static readonly HashSet<string> TwoSockets = ["Body Armour", "Two Hand Axe", "Two Hand Mace", "Two Hand Sword", "Crossbow", "Bow", "Warstaff", "Staff", "Talisman", "TrapTool"];
+
+    /// Listed with the crossbows, but nothing like one.
+    public const string Cannon = "Trarthan Cannon";
+
+    public string Rarity = "", Name = "", Base = "", Category = "";
+    public int ItemLevel, Quality, Sockets, UnidentifiedTier;
+    public bool Unidentified, Corrupted, TwiceCorrupted, Mirrored, Sanctified;
+    public double Armour, Evasion, EnergyShield, Ward, Block, Physical, Elemental, Crit, AttacksPerSecond, Reload, Spirit;
+    public List<ItemMod> Mods = [];
+    /// Such as "Armour", with its whole line.
+    public Dictionary<string, string> Properties = [];
+    /// Modifiers the trade data does not know.
+    public List<string> Unknown = [];
+
+    /// Which of a unique's modifiers it always has, when some differ from one to the next.
+    public string[]? Fixed;
+
+    public bool IsUnique => Rarity == "Unique";
+    public bool IsModifiable => !Corrupted && !Mirrored && !Sanctified;
+    public bool IsFractured => Mods.Any(m => m.Kind == "fractured");
+    private static readonly Dictionary<string, int> UniqueSockets = new()
+    {
+        ["Atziri's Splendour"] = 6, ["Runeseeker's Call"] = 5, ["Greymake"] = 4, ["Morior Invictus"] = 4, ["The Bringer of Rain"] = 4, ["Serle's Grit"] = 3,
+        ["Darkness Enthroned"] = 2, ["Mahuxotl's Machination"] = 2,
+    };
+    public int UsualSockets => IsUnique && UniqueSockets.TryGetValue(Name, out int own) ? own : TwoSockets.Contains(Category) ? 2 : Armours.Contains(Category) || Weapons.Contains(Category) ? 1 : 0;
+    /// Above this, a higher item level makes no difference; 1 when it never does.
+    public int BestLevel => Category switch { "Wand" or "Staff" => 81, "Jewel" => 1, _ => 82 };
+
+    [GeneratedRegex("^\\{ (?<kind>[^\"—]+?)(?: \"[^\"]*\")?(?: \\(Tier: (?<tier>\\d+)\\))?(?: \\(Rank: \\d+\\))?(?: — (?<rest>.*))? \\}$")]
+    private static partial Regex Heading();
+    [GeneratedRegex(@"(\d+)% Increased$")] private static partial Regex Increased();
+    [GeneratedRegex(@"^Unidentified(?:\s*\(Tier\s*(\d+)\))?$")] private static partial Regex NotIdentified();
+    [GeneratedRegex(@"\[([^\]|]+)\|?([^\]]*)\]")] private static partial Regex Markup();
+
+    /// What the site writes as "[Resistances|Fire Resistance]".
+    public static string Plain(string text) => Markup().Replace(text, m => m.Groups[2].Length > 0 ? m.Groups[2].Value : m.Groups[1].Value);
+
+    /// Throws a FormatException with a message for the player when it is no item to look up.
+    public static TradeItem Parse(string copied, TradeData data)
+    {
+        var sections = new List<List<string>> { new() };
+        foreach (var line in copied.Replace("\u200b", "").ReplaceLineEndings("\n").Trim().Split('\n'))
+            if (line == "--------") sections.Add([]); else sections[^1].Add(line.TrimEnd());
+        sections.RemoveAll(s => s.Count == 0);
+        if (sections.Count == 0 || !sections[0][0].StartsWith("Item Class:")) throw new FormatException("That is not an item, or the game is not in English.");
+        // "You cannot use this item. Its stats will be ignored" comes with a section break of its own.
+        if (sections.Count > 1 && sections[0].Count == 3 && sections[0][2].StartsWith("You cannot use"))
+        {
+            sections[1].InsertRange(0, sections[0].Take(2));
+            sections.RemoveAt(0);
+        }
+
+        var item = new TradeItem { Rarity = sections[0].FirstOrDefault(l => l.StartsWith("Rarity: "))?[8..] ?? "" };
+        if (item.Rarity is not ("Normal" or "Magic" or "Rare" or "Unique")) throw new FormatException("There is no price for this kind of item yet.");
+        foreach (var section in sections)
+        {
+            if (NotIdentified().Match(section[0]) is { Success: true } hidden)
+            {
+                item.Unidentified = true;
+                item.UnidentifiedTier = hidden.Groups[1].Success ? int.Parse(hidden.Groups[1].Value) : 0;
+            }
+            var state = section[0].Trim();
+            if (state is "Corrupted" or "Twice Corrupted" or "Unmodifiable") (item.Corrupted, item.TwiceCorrupted) = (true, state == "Twice Corrupted");
+            if (section.Count == 1 && state == "Mirrored") item.Mirrored = true;
+            if (section.Count == 1 && state == "Sanctified") item.Sanctified = true;
+        }
+
+        item.Name = sections[0].Count > 2 ? sections[0][2] : "";
+        item.Base = sections[0].Count > 3 ? sections[0][3] : item.Name;
+        if (item.Rarity == "Normal" || item.Unidentified)
+            foreach (var word in new[] { "Superior ", "Exceptional " })
+                if (item.Base.StartsWith(word)) item.Base = item.Base[word.Length..];
+        // A magic item's name is around its base: "Crackling Temple Maul of the Brute".
+        if (!data.Bases.ContainsKey(item.Base)) item.Base = Phrases(item.Base).Where(data.Bases.ContainsKey).MaxBy(p => p.Length) ?? item.Base;
+        if (!data.Bases.TryGetValue(item.Base, out var category) || (!item.IsUnique && UniquesOnly.Contains(category)))
+            throw new FormatException("There is no price for this kind of item yet.");
+        item.Category = category;
+        if (item.IsUnique) item.Fixed = data.Uniques.GetValueOrDefault(item.Base)?.FirstOrDefault(u => u.Name == item.Name)?.Fixed;
+
+        foreach (var section in sections.Skip(1))
+        {
+            if (section.Any(l => l.StartsWith('{') && l.EndsWith('}'))) item.ReadMods(section, data);
+            else if (section.FirstOrDefault(l => l.EndsWith(" (enchant)") || l.EndsWith(" (rune)") || l.StartsWith("Grants Skill: ")) is { } line)
+                item.ReadLines(new(line.EndsWith(" (enchant)") ? "enchant" : line.EndsWith(" (rune)") ? "rune" : "skill"), section, data);
+            else foreach (var property in section) item.ReadProperty(property);
+        }
+        return item;
+    }
+
+    private static readonly HashSet<string> UniquesOnly = ["Charm", "Flask", "Relic", "TowerAugment"];
+
+    /// An unidentified unique when it turns out to be this one.
+    public TradeItem As(UniqueKind unique)
+    {
+        var item = (TradeItem)MemberwiseClone();
+        (item.Name, item.Fixed) = (unique.Name, unique.Fixed);
+        return item;
+    }
+
+    private static IEnumerable<string> Phrases(string name)
+    {
+        var words = name.Split(' ');
+        return from start in Enumerable.Range(0, words.Length) from count in Enumerable.Range(1, words.Length - start) select string.Join(' ', words, start, count);
+    }
+
+    /// An item from a search result, to compare with: only its modifiers count.
+    public static TradeItem Listed(TradeItem like, IEnumerable<(string Kind, string Text)> mods, TradeData data)
+    {
+        var item = new TradeItem { Rarity = like.Rarity, Category = like.Category, Base = like.Base };
+        foreach (var (kind, text) in mods) item.ReadLines(new(kind), Plain(text).Split('\n'), data);
+        return item;
+    }
+
+    private static readonly HashSet<string> Shown = ["Armour", "Evasion Rating", "Energy Shield", "Runic Ward", "Block chance", "Critical Hit Chance", "Attacks per Second", "Reload Time", "Spirit"];
+
+    public void ReadProperty(string line)
+    {
+        int colon = line.IndexOf(": ");
+        if (colon < 0) return;
+        var value = line[(colon + 2)..];
+        if (Shown.Contains(line[..colon])) Properties[line[..colon]] = line.Replace(" (augmented)", "");
+        switch (line[..colon])
+        {
+            case "Item Level": ItemLevel = (int)First(value); break;
+            case "Quality" when Armours.Contains(Category) || Weapons.Contains(Category): Quality = (int)First(value); break;
+            case "Sockets": Sockets = value.Count(c => c == 'S'); break;
+            case "Armour": Armour = First(value); break;
+            case "Evasion Rating": Evasion = First(value); break;
+            case "Energy Shield": EnergyShield = First(value); break;
+            case "Runic Ward": Ward = First(value); break;
+            case "Block chance": Block = First(value); break;
+            case "Physical Damage": Physical = Average(value); break;
+            case "Elemental Damage" or "Fire Damage" or "Cold Damage" or "Lightning Damage": Elemental += value.Split(", ").Sum(Average); break;
+            case "Critical Hit Chance": Crit = First(value); break;
+            case "Attacks per Second": AttacksPerSecond = First(value); break;
+            case "Reload Time": Reload = First(value); break;
+            case "Spirit": Spirit = First(value); break;
+        }
+    }
+
+    [GeneratedRegex(@"\d+(\.\d+)?")] private static partial Regex Numbers();
+    private static double First(string text) => Numbers().Match(text.Replace(",", "")) is { Success: true } m ? double.Parse(m.Value, CultureInfo.InvariantCulture) : 0;
+    private static double Average(string range) => Numbers().Matches(range.Replace(",", "")).Select(m => double.Parse(m.Value, CultureInfo.InvariantCulture)).DefaultIfEmpty().Average();
+
+    private void ReadMods(List<string> section, TradeData data)
+    {
+        for (int i = 0; i < section.Count; i++)
+        {
+            if (Heading().Match(section[i]) is not { Success: true } heading) continue;
+            var lines = section.Skip(i + 1).TakeWhile(l => !(l.StartsWith('{') && l.EndsWith('}'))).ToList();
+            var mod = new ItemMod("explicit");
+            foreach (var kind in new[] { "enchant", "implicit", "fractured", "crafted", "rune", "desecrated" })
+                if (lines.Any(l => l.EndsWith($" ({kind})"))) { mod.Kind = kind; break; }
+            var words = heading.Groups["kind"].Value;
+            if (words.StartsWith("Fractured ")) mod.Kind = "fractured";
+            else if (words.StartsWith("Desecrated ")) mod.Kind = "desecrated";
+            else if (words.StartsWith("Crafted ")) mod.Kind = "crafted";
+            if (words.EndsWith("Prefix Modifier")) mod.Side = "prefix";
+            else if (words.EndsWith("Suffix Modifier")) mod.Side = "suffix";
+            else if (words.EndsWith("Implicit Modifier")) mod.Kind = "implicit";
+            else if (words.EndsWith("Enhancement")) mod.Kind = "enchant";
+            mod.Tier = heading.Groups["tier"].Success ? int.Parse(heading.Groups["tier"].Value) : 0;
+            if (Increased().Match(heading.Groups["rest"].Value) is { Success: true } more) mod.Increase = double.Parse(more.Groups[1].Value);
+            ReadLines(mod, lines, data);
+        }
+    }
+
+    private void ReadLines(ItemMod mod, IReadOnlyList<string> lines, TradeData data)
+    {
+        Mods.Add(mod);
+        var ending = $" ({mod.Kind})";
+        var texts = lines.Select(l => (l.EndsWith(ending) ? l[..^ending.Length] : l).Replace(" (fractured)", "").Replace(" (desecrated)", "").Replace(" (crafted)", "")).ToList();
+        bool reminder = false;
+        for (int start = 0; start < texts.Count; start++)
+        {
+            // The game explains some words in brackets, on lines of their own.
+            if (texts[start].TrimStart().StartsWith('(')) reminder = true;
+            if (reminder)
+            {
+                if (texts[start].TrimEnd().EndsWith(')')) reminder = false;
+                continue;
+            }
+            // Some modifiers take more than one line.
+            int end = start;
+            StatLine? found = null;
+            for (; end < texts.Count && found is null; end++)
+                found = data.Read(string.Join("\n", texts.Skip(start).Take(end - start + 1)), mod.Kind, Category, Rarity, Base);
+            if (found is null) { if (texts[start] != "") Unknown.Add(texts[start]); continue; }
+            start = end - 1;
+            if (found.Stat.Ref is "Grants Skill: Parry" or "Grants Skill: Raise Shield" or "Grants Skill: Spear Throw") continue;
+            mod.Lines.Add(found);
+        }
+    }
+
+    /// The item's modifiers, with the same ones added up.
+    public List<StatTotal> Totals()
+    {
+        var totals = new List<StatTotal>();
+        foreach (var mod in Mods)
+            foreach (var line in mod.Lines)
+            {
+                bool Same(StatLine other) => other.Stat.Ref == line.Stat.Ref && (line.Stat.Ref is not ("Allocates #" or "Legacy of #") || other.Text.Text == line.Text.Text);
+                if (totals.Any(t => ItemMod.GoTogether(t.Kind, mod.Kind) && t.Sources.Any(s => Same(s.Line)))) continue;
+                var sources = Mods.Where(m => ItemMod.GoTogether(m.Kind, mod.Kind)).Select(m => (Mod: m, Line: m.Lines.FirstOrDefault(Same)))
+                    .Where(x => x.Line is not null).Select(x => new StatSource(x.Mod, x.Line!, WithIncrease(x.Mod, x.Line!))).ToList();
+                totals.Add(new(line.Stat, sources.Any(s => s.Mod.Kind == "fractured") ? "fractured" : mod.Kind, sources));
+            }
+        return totals;
+    }
+
+    private static Roll? WithIncrease(ItemMod mod, StatLine line)
+    {
+        if (mod.Increase == 0 || line.Roll is not { } roll || line.Unscalable) return line.Roll;
+        double by = line.Dp ? 100 : 1;
+        double More(double v) => Math.Truncate((v + v * mod.Increase / 100 + 2.220446049250313E-16) * by) / by;
+        return new(More(roll.Value), More(roll.Min), More(roll.Max));
+    }
+}

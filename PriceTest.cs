@@ -1,0 +1,263 @@
+using System.Diagnostics;
+using System.Drawing.Imaging;
+using System.Net;
+using System.Text;
+
+namespace PoETool;
+
+/// Tries the price check without the game and without the trade site.
+static class PriceTest
+{
+    /// Null when the arguments ask for something else.
+    public static int? Run(string[] args, string home, string font)
+    {
+        TradeData Data() => TradeData.Load(Path.Combine(home, "data", "trade.json"));
+        switch (args)
+        {
+            // PoETool --trade folder out.json: what would be searched for, for every copied item text in the folder.
+            case ["--trade", var texts, var searches]:
+                File.WriteAllText(searches, Searches(Data(), texts));
+                return 0;
+
+            // PoETool --spot folder out.txt: finds the item of every copied text (*.item) in the picture of the same name.
+            case ["--spot", var folder, var report]:
+                var data = Data();
+                using (var lines = new StreamWriter(report))
+                    foreach (var path in Directory.GetFiles(folder, "*.item").Order())
+                    {
+                        lines.WriteLine("== " + Path.GetFileName(path));
+                        using var picture = Load(Path.ChangeExtension(path, ".png"));
+                        var clock = Stopwatch.StartNew();
+                        if (TooltipSpot.Find(picture, TradeItem.Parse(File.ReadAllText(path), data), new(picture.Width / 2, picture.Height / 2), lines.WriteLine) is null) lines.WriteLine("NO TOOLTIP");
+                        lines.WriteLine($"{clock.ElapsedMilliseconds} ms");
+                    }
+                return 0;
+
+            // PoETool --panel item.item answers folder steps...: the price check over the picture of the same name, after each step.
+            // Answers is a folder with search.json and fetch.json in place of the trade site. Steps: search, tab, open,
+            // click:x,y  wheel:x,y,n  point:x,y (in the panel, at 1440 pixels).
+            case ["--panel", var item, var answers, var results, .. var steps]:
+                // The view expects to run on the interface thread, one thing at a time.
+                Panel(Data(), item, answers, Directory.CreateDirectory(results).FullName, steps, font).GetAwaiter().GetResult();
+                return 0;
+
+            // PoETool --live item.item answers out.txt: the real window, off the screen; takes the keyboard for a second.
+            case ["--live", var item, var answers, var report]:
+                Application.EnableVisualStyles();
+                File.WriteAllLines(report, Live(Data(), item, answers, font));
+                return 0;
+
+            // PoETool --limits out.txt: whether it keeps to the limits of the trade site.
+            case ["--limits", var limits]:
+                File.WriteAllLines(limits, Limits());
+                return 0;
+        }
+        return null;
+    }
+
+    private static Prices Known => Prices.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "data", "prices.json"))) with { League = "Test League" };
+
+    private static Bitmap Load(string path)
+    {
+        using var file = new Bitmap(path);
+        var picture = new Bitmap(file.Width, file.Height, PixelFormat.Format32bppPArgb);
+        using var g = Graphics.FromImage(picture);
+        g.DrawImage(file, new Rectangle(0, 0, file.Width, file.Height));
+        return picture;
+    }
+
+    private static async Task Panel(TradeData data, string itemPath, string answers, string folder, string[] steps, string font)
+    {
+        using var screen = Load(Path.ChangeExtension(itemPath, ".png"));
+        var text = File.ReadAllText(itemPath);
+        var middle = new Point(screen.Width / 2, screen.Height / 2);
+        if (Goods.Read(text, data, Known) is { } goods)
+        {
+            using var pile = new GoodsView(goods, data, screen.Size, middle, new Economy(data), new CurrencyPictures(data, Path.Combine(answers, "currency")), Known with { League = FilterUpdater.NewestPrices().League }, font);
+            if (steps.Contains("live")) await pile.Search();
+            else await pile.Pictures;
+            using var small = pile.Draw(0.3, out var at);
+            using (var g = Graphics.FromImage(screen)) g.DrawImage(small, new Rectangle(at, small.Size));
+            screen.Save(Path.Combine(folder, "goods.png"));
+            return;
+        }
+        var item = TradeItem.Parse(text, data);
+        var spot = Array.IndexOf(steps, "lost") >= 0 ? null : TooltipSpot.Find(screen, item, new(screen.Width / 2, screen.Height / 2));
+        using var site = new TradeSite(data, new Pretend(answers));
+        using var view = new PriceView(item, data, screen, spot, new(screen.Width / 2, screen.Height / 2), site, new CurrencyPictures(data, Path.Combine(answers, "currency")), Known, font);
+        float scale = TooltipSpot.Scale(screen.Height);
+        File.WriteAllLines(Path.Combine(folder, "bare.txt"), view.BareLines);
+        view.OpenWanted += link => File.WriteAllText(Path.Combine(folder, "link.txt"), link);
+        int number = 0;
+        void Save(string name)
+        {
+            using var picture = view.Draw(0.3, out var corner);
+            using var whole = (Bitmap)screen.Clone();
+            using (var g = Graphics.FromImage(whole)) g.DrawImage(picture, new Rectangle(corner, picture.Size));
+            whole.Save(Path.Combine(folder, $"{number++:00}-{name}.png"));
+        }
+        await view.Pictures;
+        Save("start");
+        foreach (var step in steps)
+        {
+            var at = step.Contains(':') ? step[(step.IndexOf(':') + 1)..].Split(',').Select(int.Parse).ToArray() : [];
+            Point Spot() => new((int)(at[0] * scale), (int)(at[1] * scale));
+            switch (step.Split(':')[0])
+            {
+                case "busy": var going = view.Search(); Save("busy"); await going; break;
+                case "search": await view.Search(); await view.Pictures; break;
+                case "click": view.Click(Spot()); await Task.Delay(700); break;
+                case "point": view.Move(Spot()); break;
+                case "wheel": view.Wheel(Spot(), at[2]); break;
+                default: continue;
+            }
+            Save(step.Split(':')[0]);
+        }
+    }
+
+    private static List<string> Live(TradeData data, string itemPath, string answers, string font)
+    {
+        const int KeyDown = 0x100, MouseDown = 0x201;
+        var lines = new List<string>();
+        void Check(string what, bool good) => lines.Add((good ? "ok     " : "WRONG  ") + what);
+        void Wait(int ms) { for (var c = Stopwatch.StartNew(); c.ElapsedMilliseconds < ms; Thread.Sleep(5)) Application.DoEvents(); }
+        using var screen = Load(Path.ChangeExtension(itemPath, ".png"));
+        var item = TradeItem.Parse(File.ReadAllText(itemPath), data);
+        var spot = TooltipSpot.Find(screen, item, new(screen.Width / 2, screen.Height / 2));
+        using var site = new TradeSite(data, new Pretend(answers));
+        var before = Native.FrontWindow;
+        foreach (var way in new[] { "Esc", "the hotkey", "a click beside it" })
+        {
+            bool closed = false;
+            var panel = new PricePanel(new PriceView(item, data, screen, spot, new(screen.Width / 2, screen.Height / 2), site, new CurrencyPictures(data, Path.Combine(answers, "currency")), Known, font),
+                new Rectangle(-9000, 0, screen.Width, screen.Height), before, Keys.Control | Keys.D);
+            panel.FormClosed += (_, _) => closed = true;
+            panel.Open();
+            Wait(150);
+            Check("opens and has the keyboard", Native.IsInFront(panel.Handle) && !closed);
+            int small = WindowHeight(panel.Handle);
+            PostMessage(panel.Handle, KeyDown, (nint)Keys.Enter, 0);
+            Wait(500);
+            Check("Enter searches and it grows with the results", !closed && WindowHeight(panel.Handle) > small);
+            if (way == "a click beside it") PostMessage(Application.OpenForms.Cast<Form>().First(f => f != panel).Handle, MouseDown, 1, 0x00100010);
+            else if (way == "Esc") PostMessage(panel.Handle, KeyDown, (nint)Keys.Escape, 0);
+            else
+            {
+                var pressed = Message.Create(panel.Handle, KeyDown, 0, 0);
+                typeof(PricePanel).GetMethod("ProcessCmdKey", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.Invoke(panel, [pressed, Keys.Control | Keys.D]);
+            }
+            Wait(200);
+            Check($"{way} closes it", closed && Application.OpenForms.Count == 0);
+            Check("the window before is in front again", Native.FrontWindow == before);
+            if (Native.FrontWindow != before) lines.Add($"       but {About(Native.FrontWindow)} instead of {About(before)}");
+        }
+        return lines;
+    }
+
+    private static string About(nint window)
+    {
+        var name = new StringBuilder(200);
+        GetClassName(window, name, 200);
+        return $"{window:x} {name}";
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] private static extern int GetClassName(nint window, StringBuilder name, int size);
+    private static int WindowHeight(nint window) => GetWindowRect(window, out var r) ? r.Bottom - r.Top : 0;
+    private struct Edges { public int Left, Top, Right, Bottom; }
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool GetWindowRect(nint window, out Edges rect);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool PostMessage(nint window, int message, nint a, nint b);
+
+    /// Answers from files, and remembers what it was asked.
+    private class Pretend(string folder) : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken stop)
+        {
+            await Task.Delay(20, stop);
+            bool search = request.Method == HttpMethod.Post;
+            await File.AppendAllTextAsync(Path.Combine(folder, "asked.txt"), $"{request.Method} {request.RequestUri}\n{(request.Content is { } c ? await c.ReadAsStringAsync(stop) : "")}\n", stop);
+            var error = Path.Combine(folder, "error.json");
+            var answer = new HttpResponseMessage(File.Exists(error) ? HttpStatusCode.BadRequest : HttpStatusCode.OK)
+                { Content = new StringContent(await File.ReadAllTextAsync(File.Exists(error) ? error : Path.Combine(folder, search ? "search.json" : "fetch.json"), stop), Encoding.UTF8, "application/json") };
+            answer.Headers.Add("x-rate-limit-rules", "Ip");
+            answer.Headers.Add("x-rate-limit-ip", search ? "5:10:60,15:60:300" : "12:4:60");
+            answer.Headers.Add("x-rate-limit-ip-state", search ? "1:10:0,1:60:0" : "1:4:0");
+            return answer;
+        }
+    }
+
+    private static List<string> Limits()
+    {
+        var lines = new List<string>();
+        var now = new DateTime(2026, 1, 1);
+        var limit = new RateLimit { Now = () => now };
+        void Learn(string rules, string state, int? retry = null)
+        {
+            using var answer = new HttpResponseMessage();
+            answer.Headers.Add("X-Rate-Limit-Rules", "Ip");
+            answer.Headers.Add("X-Rate-Limit-Ip", rules);
+            answer.Headers.Add("X-Rate-Limit-Ip-State", state);
+            if (retry is { } r) answer.Headers.Add("Retry-After", r.ToString());
+            limit.Learn(answer.Headers);
+        }
+        void Check(string what, double expected) => lines.Add($"{(Math.Abs(limit.Wait().TotalSeconds - expected) < 0.01 ? "ok" : "WRONG")}  {what}: {limit.Wait().TotalSeconds} s, expected {expected}");
+        Check("nothing sent yet", 0);
+        limit.Sent();
+        Check("one sent, limits unknown", 6);
+        Learn("5:10:60,15:60:300", "1:10:0,1:60:0");
+        Check("limits known, one of five used", 0);
+        for (int i = 0; i < 4; i++) limit.Sent();
+        Check("five of five used", 11);
+        now += TimeSpan.FromSeconds(11);
+        Check("ten seconds later", 0);
+        Learn("5:10:60,15:60:300", "5:10:0,15:60:0");
+        Check("the browser used up the rest, our first is 11 s old", 50);
+        now += TimeSpan.FromSeconds(61);
+        Check("a minute later", 0);
+        limit.Sent();
+        Learn("5:10:60,15:60:300", "6:10:60,6:60:0", 60);
+        Check("locked out for a minute", 61);
+        // What the site counts for other programs is only held against us while the site does.
+        limit = new RateLimit { Now = () => now };
+        limit.Sent();
+        Learn("5:10:60,30:300:1800", "5:10:0,30:300:0");
+        Check("others used up everything", 301);
+        now += TimeSpan.FromSeconds(60);
+        Learn("5:10:60,30:300:1800", "1:10:0,12:300:0");
+        Check("the site has forgotten most of them", 0);
+        for (int i = 0; i < 40; i++) { now += TimeSpan.FromSeconds(10.5); limit.Sent(); Learn("5:10:60,60:300:1800", $"2:10:0,{Math.Min(30, i + 2)}:300:0"); }
+        Check("one every ten seconds never has to wait", 0);
+        // However often it is asked for, never more than the site allows in any window.
+        limit = new RateLimit { Now = () => now };
+        limit.Sent();
+        Learn("5:10:60,15:60:300", "1:10:0,1:60:0");
+        var sent = new List<DateTime> { now };
+        while (sent.Count < 200) { now += limit.Wait(); limit.Sent(); sent.Add(now); }
+        int Most(int within) => sent.Max(s => sent.Count(o => o >= s && (o - s).TotalSeconds <= within));
+        lines.Add($"{(Most(10) <= 5 && Most(60) <= 15 ? "ok" : "WRONG")}  200 in a row: at most {Most(10)} in 10 s and {Most(60)} in 60 s");
+        return lines;
+    }
+
+    /// To compare with Exiled Exchange 2's.
+    private static string Searches(TradeData data, string folder)
+    {
+        var all = new System.Text.Json.Nodes.JsonObject();
+        foreach (var path in Directory.GetFiles(folder, "*.txt").Order())
+        {
+            try
+            {
+                var item = TradeItem.Parse(File.ReadAllText(path), data);
+                all[Path.GetFileName(path)] = System.Text.Json.JsonSerializer.SerializeToNode(new
+                {
+                    category = item.Category, @base = item.Base, unknown = item.Unknown,
+                    presets = TradePreset.For(item, data).Select(p => new
+                    {
+                        name = p.Name == TradePreset.SameUnique ? item.Unidentified ? "This base" : "Similar items" : p.Name, terms = p.Terms.Select(t => (t.IsOn ? "+ " : "- ") + t.Shown), request = p.Request(),
+                        stats = p.Filters.Where(f => !f.Extra).Select(f => new { id = f.Ids, text = f.Text, on = f.On, hidden = f.Hidden, min = f.Min, max = f.Max, value = f.Value, inverted = f.Inverted, option = f.Option }),
+                    }),
+                });
+            }
+            catch (FormatException e) { all[Path.GetFileName(path)] = new System.Text.Json.Nodes.JsonObject { ["error"] = e.Message }; }
+        }
+        return all.ToJsonString(new() { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+    }
+}

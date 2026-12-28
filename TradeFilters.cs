@@ -1,0 +1,194 @@
+using System.Text.Json.Nodes;
+
+namespace PoETool;
+
+/// One thing a search can ask for, with its limits.
+class TradeFilter
+{
+    /// The trade site's ids for it; any one of them will do. Or one of our own, "item.dps", for what is no modifier.
+    public required string[] Ids;
+    public required string Text;
+    public string Kind = "";
+    public bool On, Hidden, Not;
+    /// A modifier Exiled Exchange 2 only offers as part of a total or a property.
+    public bool Extra;
+    public double Value;
+    public double? Min, Max;
+    /// Whole numbers, or up to two places for small ones.
+    public Decimals Places;
+    /// The site stores it with the opposite sign.
+    public bool Inverted;
+    /// Shown with the opposite sign: "20% reduced".
+    public bool Negated;
+    /// The number that stands for a word, as in "Allocates Void".
+    public double? Option;
+    public List<StatSource> Sources = [];
+    /// How much of this filter one line of any item gives, to compare listings: the modifier and what to count it for.
+    public Dictionary<string, double> Counts = [];
+
+    /// For what is the lowest of several totals.
+    public Dictionary<string, double>[]? EachOf;
+
+    public bool HasLimit => Min is not null || Max is not null;
+    /// Whether a lower number is the better one here.
+    public bool LowerIsBetter => Min is null && Max is not null;
+
+    /// How far one turn of the mouse wheel goes.
+    public void Change(int steps)
+    {
+        double step = Places == Decimals.None || Math.Abs(Value) >= 10 ? 1 : Math.Abs(Value) < 2.3 ? 0.05 : 0.1;
+        double Moved(double v) => Math.Round(v + steps * step, 2);
+        if (Min is { } min) Min = Moved(min);
+        if (Max is { } max) Max = Moved(max);
+        On = true;
+    }
+}
+
+enum Decimals { None, Some, Two }
+
+/// A yes or no beside the modifiers: the base, the item level, whether it is corrupted.
+class TradeTerm(string on, string? off = null)
+{
+    /// Off is a different wording when both answers mean something.
+    public string Text => IsOn ? on : off ?? on;
+    public bool IsOn = true;
+    public bool HasOff => off is not null;
+    /// The number in it, which the mouse wheel changes.
+    public int Number;
+    public Func<int, string>? Wording;
+    public string Shown => Wording is { } w ? w(Number) : Text;
+}
+
+/// One tab: a set of filters to choose from.
+partial class TradePreset
+{
+    public required string Name;
+    public required TradeItem Item;
+    public List<TradeFilter> Filters = [];
+    private TradeTerm? kindOnly, level, quality, sockets, plain, rarity, tier;
+    /// Whether this looks for the very base, to craft on.
+    private bool exact;
+
+    public IEnumerable<TradeTerm> Terms => new[] { kindOnly, rarity, level, quality, sockets, tier, plain }.OfType<TradeTerm>();
+
+    private static readonly Dictionary<string, (string Id, string Name)> Kinds = new()
+    {
+        ["Amulet"] = ("accessory.amulet", "amulet"), ["Belt"] = ("accessory.belt", "belt"), ["Ring"] = ("accessory.ring", "ring"),
+        ["Body Armour"] = ("armour.chest", "body armour"), ["Boots"] = ("armour.boots", "boots"), ["Gloves"] = ("armour.gloves", "gloves"), ["Helmet"] = ("armour.helmet", "helmet"),
+        ["Quiver"] = ("armour.quiver", "quiver"), ["Focus"] = ("armour.focus", "focus"), ["Buckler"] = ("armour.buckler", "buckler"), ["Shield"] = ("armour.towershield", "tower shield"),
+        ["Targe"] = ("armour.targe", "targe"), ["CrestShield"] = ("armour.crestshield", "crest shield"), ["Jewel"] = ("jewel", "jewel"),
+        ["Bow"] = ("weapon.bow", "bow"), ["Crossbow"] = ("weapon.crossbow", "crossbow"), ["Claw"] = ("weapon.claw", "claw"), ["Dagger"] = ("weapon.dagger", "dagger"),
+        ["One Hand Axe"] = ("weapon.oneaxe", "one hand axe"), ["One Hand Mace"] = ("weapon.onemace", "one hand mace"), ["One Hand Sword"] = ("weapon.onesword", "one hand sword"),
+        ["Two Hand Axe"] = ("weapon.twoaxe", "two hand axe"), ["Two Hand Mace"] = ("weapon.twomace", "two hand mace"), ["Two Hand Sword"] = ("weapon.twosword", "two hand sword"),
+        ["Sceptre"] = ("weapon.sceptre", "sceptre"), ["Staff"] = ("weapon.staff", "staff"), ["Wand"] = ("weapon.wand", "wand"), ["Warstaff"] = ("weapon.warstaff", "quarterstaff"),
+        ["TrapTool"] = ("weapon.trap", "trap"), ["Spear"] = ("weapon.spear", "spear"), ["Flail"] = ("weapon.flail", "flail"), ["Talisman"] = ("weapon.talisman", "talisman"),
+    };
+
+    /// The tabs for an item. Which filters there are and which start ticked follows Exiled Exchange 2.
+    public static List<TradePreset> For(TradeItem item, TradeData data)
+    {
+        var exactly = new TradePreset { Name = "This base", Item = item, exact = true };
+        exactly.AddTerms();
+        exactly.Filters = new FilterMaker(item, data, 2).Exact();
+        if (item.IsUnique) exactly.Name = SameUnique;
+        if (item.Unidentified || item.Rarity == "Normal") return [exactly];
+
+        var similar = new TradePreset { Name = item.IsUnique ? SameUnique : "Similar items", Item = item };
+        similar.AddTerms();
+        similar.Filters = new FilterMaker(item, data, 10).Similar();
+        bool finished = item.IsUnique || item.Quality == 20 || !item.IsModifiable;
+        bool worthCrafting = item.IsFractured || (item.Category == "Jewel" && item.Rarity == "Magic") || item.ItemLevel >= item.BestLevel - 15
+            || item.Sockets > item.UsualSockets && item.UsualSockets > 0 || item.Quality > 20;
+        return finished || !worthCrafting ? [similar] : [similar, exactly];
+    }
+
+    public const string SameUnique = "This unique";
+
+    private void AddTerms()
+    {
+        if (!Item.IsUnique) kindOnly = new($"Any {Kinds[Item.Category].Name}", Item.Base) { IsOn = !exact && Item.Base != TradeItem.Cannon };
+        if (!Item.IsUnique && Item.BestLevel > 1 && Item.ItemLevel > 0)
+            level = new("") { Number = Math.Min(Item.ItemLevel, Item.BestLevel), Wording = n => $"Item level {n}+", IsOn = exact };
+        if (Item.Quality > 20) quality = new("") { Number = Item.Quality, Wording = n => $"Quality {n}%+", IsOn = Item.Rarity != "Rare" };
+        if (Item.UsualSockets > 0 && Item.Sockets > 0)
+            sockets = new("") { Number = Item.Sockets, Wording = n => $"{n}+ sockets", IsOn = Item.Sockets > Item.UsualSockets || Item.Corrupted };
+        if (Item.Unidentified) tier = Item.UnidentifiedTier > 0
+            ? new("") { Number = Item.UnidentifiedTier, Wording = n => $"Unidentified tier {n}+", IsOn = Item.UnidentifiedTier >= 5 } : new("Unidentified") { IsOn = Item.IsUnique };
+        if (!Item.Corrupted) plain = new("Not corrupted");
+        if (MagicJewel || (exact && Item.Rarity is "Magic" or "Normal")) rarity = new(Item.Rarity);
+    }
+
+    private bool MagicJewel => Item.Rarity == "Magic" && Item.Category == "Jewel";
+
+    /// The search as the trade site wants it.
+    public JsonObject Request()
+    {
+        var filters = new JsonObject();
+        void Set(string group, string name, string part, JsonNode value)
+        {
+            if (filters[group] is not JsonObject g) filters[group] = g = new JsonObject { ["filters"] = new JsonObject() };
+            var inner = g["filters"]!.AsObject();
+            if (inner[name] is not JsonObject f) inner[name] = f = [];
+            f[part] = value;
+        }
+        var query = new JsonObject { ["status"] = new JsonObject { ["option"] = "securable" } };
+        Set("trade_filters", "collapse", "option", "true"); // One listing for each seller.
+        if (Item.IsUnique && Item.Name != Item.Base) query["name"] = Item.Name;
+        if (kindOnly is { IsOn: true }) Set("type_filters", "category", "option", Kinds[Item.Category].Id); else query["type"] = Item.Base;
+        if (Item.IsUnique && Item.Name == Item.Base) Set("type_filters", "rarity", "option", "unique");
+        if (!Item.IsUnique) Set("type_filters", "rarity", "option", rarity is { IsOn: true } ? Item.Rarity.ToLowerInvariant() : "nonunique");
+        if (level is { IsOn: true }) Set("type_filters", "ilvl", "min", level.Number);
+        if (quality is { IsOn: true }) Set("type_filters", "quality", "min", quality.Number);
+        if (sockets is { IsOn: true }) Set("equipment_filters", "rune_sockets", "min", sockets.Number);
+        if (tier is { IsOn: true })
+            if (Item.UnidentifiedTier > 0) Set("misc_filters", "unidentified_tier", "min", tier.Number); else Set("misc_filters", "identified", "option", "false");
+        if (!Item.Sanctified)
+        {
+            if (plain is { IsOn: true }) Set("misc_filters", "corrupted", "option", "false");
+            if (Item.Corrupted && MagicJewel) Set("misc_filters", "corrupted", "option", "true");
+            if (Item.Corrupted && !Item.TwiceCorrupted) Set("misc_filters", "twice_corrupted", "option", "false");
+            if (!Item.IsUnique && (!Item.Corrupted || MagicJewel)) Set("misc_filters", "sanctified", "option", "false");
+        }
+        if (exact && !Item.IsFractured) Set("misc_filters", "fractured_item", "option", "false");
+        if (!Item.Mirrored && !Item.IsUnique) Set("misc_filters", "mirrored", "option", "false");
+
+        JsonArray all = [], groups = [new JsonObject { ["type"] = "and", ["filters"] = all }], none = [];
+        foreach (var f in Filters)
+        {
+            // Left out rather than sent switched off: the site refuses searches that are too big.
+            if (!f.On) continue;
+            if (Own.TryGetValue(f.Ids[0], out var name))
+            {
+                if (f.Min is { } min) Set("equipment_filters", name, "min", min);
+                if (f.Max is { } max) Set("equipment_filters", name, "max", max);
+            }
+            else if (f.Not) none.Add(One(f, f.Ids[0]));
+            else if (f.Kind == "empty") groups.Add(new JsonObject { ["type"] = "count", ["value"] = new JsonObject { ["min"] = 1, ["max"] = 1 }, ["filters"] = new JsonArray(One(f, f.Ids[0])) });
+            else if (f.Ids.Length == 1) all.Add(One(f, f.Ids[0]));
+            else groups.Add(new JsonObject { ["type"] = "count", ["value"] = new JsonObject { ["min"] = 1 }, ["filters"] = new JsonArray([.. f.Ids.Select(id => One(f, id))]) });
+        }
+        if (none.Count > 0) groups.Add(new JsonObject { ["type"] = "not", ["filters"] = none });
+        query["stats"] = groups;
+        query["filters"] = filters;
+        return new JsonObject { ["query"] = query, ["sort"] = new JsonObject { ["price"] = "asc" } };
+    }
+
+    private static JsonObject One(TradeFilter f, string id)
+    {
+        double? min = f.Min, max = f.Max;
+        if (f.Inverted) (min, max) = (-max, -min);
+        var limits = new JsonObject();
+        if (min is { } a) limits["min"] = a;
+        if (max is { } b) limits["max"] = b;
+        var one = new JsonObject { ["id"] = f.Option is { } option ? $"{id}|{option}" : id };
+        if (limits.Count > 0) one["value"] = limits;
+        return one;
+    }
+
+    /// Our ids for what the site keeps with the equipment filters.
+    public static readonly Dictionary<string, string> Own = new()
+    {
+        ["item.armour"] = "ar", ["item.evasion"] = "ev", ["item.shield"] = "es", ["item.ward"] = "ward", ["item.block"] = "block", ["item.dps"] = "dps", ["item.pdps"] = "pdps",
+        ["item.edps"] = "edps", ["item.crit"] = "crit", ["item.aps"] = "aps", ["item.spirit"] = "spirit", ["item.reload"] = "reload_time",
+    };
+}

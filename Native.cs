@@ -1,0 +1,154 @@
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+
+namespace PoETool;
+
+static class Native
+{
+    public const int WS_EX_LAYERED = 0x80000, WS_EX_TRANSPARENT = 0x20, WS_EX_TOOLWINDOW = 0x80, WS_EX_NOACTIVATE = 0x8000000, WS_EX_TOPMOST = 8;
+    public const int SW_SHOWNOACTIVATE = 4;
+    public const uint SWP_NOSIZE = 1, SWP_NOMOVE = 2, SWP_NOACTIVATE = 0x10;
+    public static readonly nint HWND_TOPMOST = -1;
+    private const ushort VK_SHIFT = 0x10, VK_CONTROL = 0x11, VK_MENU = 0x12, VK_C = 0x43;
+
+    [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
+    [DllImport("user32.dll")] private static extern nint GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint window, out uint process);
+    [DllImport("user32.dll")] private static extern bool GetClientRect(nint window, out RECT rect);
+    [DllImport("user32.dll")] private static extern bool ClientToScreen(nint window, ref Point point);
+    [DllImport("user32.dll")] public static extern bool ShowWindow(nint window, int command);
+    [DllImport("user32.dll")] public static extern bool SetWindowPos(nint window, nint after, int x, int y, int w, int h, uint flags);
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool UpdateLayeredWindow(nint window, nint screen, ref Point position, ref Size size, nint source, ref Point sourcePosition, int key, ref BLENDFUNCTION blend, int flags);
+    [DllImport("user32.dll")] private static extern nint GetDC(nint window);
+    [DllImport("user32.dll")] private static extern int ReleaseDC(nint window, nint dc);
+    [DllImport("gdi32.dll")] private static extern nint CreateCompatibleDC(nint dc);
+    [DllImport("gdi32.dll")] private static extern bool DeleteDC(nint dc);
+    [DllImport("gdi32.dll")] private static extern nint SelectObject(nint dc, nint obj);
+    [DllImport("gdi32.dll")] private static extern bool DeleteObject(nint obj);
+
+    [DllImport("user32.dll")] public static extern uint GetClipboardSequenceNumber();
+    [DllImport("user32.dll")] private static extern uint SendInput(int count, INPUT[] inputs, int size);
+    [DllImport("user32.dll")] private static extern uint MapVirtualKey(uint key, uint how);
+
+    [StructLayout(LayoutKind.Sequential)] private struct KEYBDINPUT { public ushort Key, Scan; public uint Flags, Time; public nint Extra; }
+    // Padding: Windows uses one size for keyboard and mouse input, and mouse input is 8 bytes bigger.
+    [StructLayout(LayoutKind.Sequential)] private struct INPUT { public uint Type; public KEYBDINPUT Keyboard; public ulong Padding; }
+    [StructLayout(LayoutKind.Sequential)] private struct RECT { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential, Pack = 1)] private struct BLENDFUNCTION { public byte Op, Flags, Alpha, Format; }
+
+    public static bool AltHeld => IsDown(VK_MENU);
+
+    private static bool IsDown(ushort key) => (GetAsyncKeyState(key) & 0x8000) != 0;
+
+    /// Presses the game's own copy keys once: Ctrl+C, or Ctrl+Alt+C. `whileAltIsDown` runs with Alt down, which without
+    /// `withAlt` is only pressed after C is up again: Alt+C is Discord's key to save a clip.
+    /// Keys the player already holds are left as they are.
+    public static async Task PressCopy(bool withAlt, Func<Task>? whileAltIsDown = null)
+    {
+        bool control = !IsDown(VK_CONTROL), alt = !IsDown(VK_MENU), altPressed = alt && withAlt;
+        var keys = new List<INPUT>();
+        if (IsDown(VK_SHIFT)) keys.Add(Key(VK_SHIFT, up: true));
+        if (control) keys.Add(Key(VK_CONTROL));
+        if (altPressed) keys.Add(Key(VK_MENU));
+        keys.Add(Key(VK_C));
+        keys.Add(Key(VK_C, up: true));
+        Send(keys);
+        try
+        {
+            // The game misses a release that comes too soon.
+            await Task.Delay(30);
+            if (whileAltIsDown is null) return;
+            if (alt && !altPressed)
+            {
+                Send([Key(VK_MENU)]);
+                altPressed = true;
+            }
+            await whileAltIsDown();
+        }
+        finally
+        {
+            var up = new List<INPUT>();
+            if (altPressed) up.Add(Key(VK_MENU, up: true));
+            if (control) up.Add(Key(VK_CONTROL, up: true));
+            Send(up);
+        }
+    }
+
+    private static INPUT Key(ushort key, bool up = false) =>
+        new() { Type = 1, Keyboard = new() { Key = key, Scan = (ushort)MapVirtualKey(key, 0), Flags = up ? 2u : 0 } };
+
+    private static void Send(List<INPUT> keys)
+    {
+        if (keys.Count > 0 && SendInput(keys.Count, [.. keys], Marshal.SizeOf<INPUT>()) != keys.Count) throw new Win32Exception("Windows blocked the copy keys.");
+    }
+
+    [DllImport("user32.dll")] private static extern bool SetForegroundWindow(nint window);
+    [DllImport("user32.dll")] private static extern bool AttachThreadInput(uint from, uint to, bool attach);
+    [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
+
+    public static nint FrontWindow => GetForegroundWindow();
+    public static bool IsInFront(nint window) => GetForegroundWindow() == window;
+
+    /// Gives a window the keyboard. Windows can refuse that to a program the player has not just clicked, unless
+    /// it shares its input with the one in front.
+    public static void BringToFront(nint window)
+    {
+        SetForegroundWindow(window);
+        if (IsInFront(window)) return;
+        uint mine = GetCurrentThreadId(), theirs = GetWindowThreadProcessId(GetForegroundWindow(), out _);
+        if (theirs == 0 || !AttachThreadInput(mine, theirs, true)) return;
+        SetForegroundWindow(window);
+        AttachThreadInput(mine, theirs, false);
+    }
+
+    private static uint lastProcess;
+    private static bool lastWasGame;
+
+    /// The game's picture area on the screen, or null when the game is not in front.
+    public static Rectangle? GameArea()
+    {
+        var window = GetForegroundWindow();
+        if (window == 0) return null;
+        GetWindowThreadProcessId(window, out uint process);
+        if (process != lastProcess)
+        {
+            lastProcess = process;
+            try
+            {
+                using var p = System.Diagnostics.Process.GetProcessById((int)process);
+                lastWasGame = p.ProcessName.StartsWith("PathOfExile", StringComparison.OrdinalIgnoreCase);
+            }
+            catch (ArgumentException) { lastWasGame = false; }
+        }
+        if (!lastWasGame || !GetClientRect(window, out var r) || r.Right < 200 || r.Bottom < 200) return null;
+        var corner = Point.Empty;
+        ClientToScreen(window, ref corner);
+        return new Rectangle(corner, new Size(r.Right, r.Bottom));
+    }
+
+    [DllImport("user32.dll")] public static extern bool PrintWindow(nint window, nint target, int flags);
+
+    public static bool GameRunning => System.Diagnostics.Process.GetProcesses()
+        .Any(p => { using (p) return p.ProcessName.StartsWith("PathOfExile", StringComparison.OrdinalIgnoreCase); });
+
+    public static void SetLayeredPicture(nint window, Bitmap picture, Point position)
+    {
+        nint screen = GetDC(0), memory = CreateCompatibleDC(screen), bitmap = picture.GetHbitmap(Color.FromArgb(0)), old = SelectObject(memory, bitmap);
+        try
+        {
+            var size = picture.Size;
+            var zero = Point.Empty;
+            var blend = new BLENDFUNCTION { Alpha = 255, Format = 1 };
+            if (!UpdateLayeredWindow(window, screen, ref position, ref size, memory, ref zero, 0, ref blend, 2))
+                throw new Win32Exception();
+        }
+        finally
+        {
+            SelectObject(memory, old);
+            DeleteObject(bitmap);
+            DeleteDC(memory);
+            ReleaseDC(0, screen);
+        }
+    }
+}

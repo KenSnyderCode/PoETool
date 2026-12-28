@@ -1,0 +1,39 @@
+using System.Text.Json;
+
+namespace PoETool;
+
+/// What the player chose. Kept in settings.json next to the program.
+class Settings
+{
+    private static string FilePath => Path.Combine(Installation.Home, "settings.json");
+
+    /// The Craft of Exile hotkey, such as "Ctrl+B"; empty when it is off.
+    public string CraftHotkey { get; set; } = Hotkey.Name(Hotkey.CraftDefault);
+    /// The one for the price check.
+    public string PriceHotkey { get; set; } = Hotkey.Name(Hotkey.PriceDefault);
+    /// Whether to keep full screenshots of the last reads, to find out why something was misread.
+    public bool KeepReads { get; set; }
+    /// Whether to keep the PoETool loot filters in the game's folder up to date.
+    public bool LiveFilters { get; set; }
+    /// Whether those filters hide uniques worth less than UniquesFrom exalted, as each has to be sold on its own.
+    public bool HideCheapUniques { get; set; }
+    public int UniquesFrom { get; set; } = 10;
+
+    /// The newest version the player has been told about, to say it once.
+    public string ToldVersion { get; set; } = "";
+    /// Whether the introduction has been shown.
+    public bool SeenIntro { get; set; }
+
+    public static Settings Load()
+    {
+        try
+        {
+            if (File.Exists(FilePath)) return JsonSerializer.Deserialize<Settings>(File.ReadAllText(FilePath)) ?? new();
+        }
+        catch (JsonException) { }
+        // Versions before the settings file always kept them.
+        return new() { KeepReads = Directory.Exists(Path.Combine(Installation.Home, "debug")) };
+    }
+
+    public void Save() => File.WriteAllText(FilePath, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
+}

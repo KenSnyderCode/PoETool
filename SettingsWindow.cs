@@ -1,0 +1,166 @@
+namespace PoETool;
+
+/// The one window: what the program does, the hotkeys, the loot filter, updates, and a way to quit. Closing it leaves the program
+/// running in the tray.
+class SettingsWindow : DarkWindow
+{
+    /// The hotkeys, each with its button.
+    private readonly List<(Hotkey Hotkey, Button Button)> rows = [];
+    private readonly System.Windows.Forms.Label hint;
+    private readonly FilterUpdater filter;
+    private readonly Updater updater;
+    private readonly System.Windows.Forms.Label version;
+    private readonly Button update;
+    private readonly Button get;
+    private readonly System.Windows.Forms.Label filterHint;
+    /// The one that waits for new keys.
+    private Hotkey? listening;
+
+    public event Action? QuitPressed, IntroPressed, UpdatePressed;
+
+    public SettingsWindow(List<(Hotkey Hotkey, string What)> hotkeys, Settings settings, FilterUpdater filter, Updater updater, string fontPath) : base(fontPath)
+    {
+        this.filter = filter;
+        this.updater = updater;
+        SuspendLayout();
+        // Room for hotkeys after the first.
+        int more = 44 * (hotkeys.Count - 1);
+        ClientSize = new Size(440, 584 + more);
+        AddTitle("PoETool", 24, 18, 392);
+        AddText("Hold Alt over an item in Path of Exile 2 to see how rare each modifier is. Keeps running when you close this window.", 24, 60, 392, 44, Soft);
+        AddLine(24, 114, 392);
+
+        for (int i = 0; i < hotkeys.Count; i++) AddHotkey(hotkeys[i].Hotkey, hotkeys[i].What, 131 + 44 * i);
+        hint = AddText("", 24, 174 + more, 392, 40, Dim);
+
+        AddLine(24, 222 + more, 392);
+        AddText("Live loot filters", 24, 239 + more, 216, 32, Soft).TextAlign = ContentAlignment.MiddleLeft;
+        get = AddButton("", 246, 237 + more, 170, 36);
+        get.Click += (_, _) => SwitchFilter();
+        filterHint = AddText("", 24, 280 + more, 392, 42, Dim);
+        var hide = AddCheck("Hide uniques worth less than", 24, 324 + more, 212, settings.HideCheapUniques);
+        var from = new NumericUpDown
+        {
+            Bounds = new Rectangle(238, 325 + more, 62, 26), Minimum = 2, Maximum = 9999, Value = Math.Clamp(settings.UniquesFrom, 2, 9999),
+            BackColor = Raised, ForeColor = Gold, BorderStyle = BorderStyle.FixedSingle, TextAlign = HorizontalAlignment.Right,
+        };
+        Controls.Add(from);
+        AddText("exalted", 306, 324 + more, 110, 28, Soft).TextAlign = ContentAlignment.MiddleLeft;
+        hide.CheckedChanged += (_, _) => HideUniques();
+        from.ValueChanged += (_, _) => HideUniques();
+        void HideUniques()
+        {
+            filter.HideUniques(hide.Checked, (int)from.Value);
+            ShowFilter();
+        }
+        AddText("Requires reload: type /reloaditemfilter in the game's chat.", 24, 354 + more, 392, 22, Dim);
+        AddLine(24, 388 + more, 392);
+
+        var startup = AddCheck("Start with Windows", 24, 400 + more, 392, Startup.IsOn);
+        startup.CheckedChanged += (_, _) => Startup.Set(startup.Checked);
+        var keep = AddCheck("Keep screenshots of the last 20 reads, for fixing misreads", 24, 428 + more, 392, settings.KeepReads);
+        keep.CheckedChanged += (_, _) => { settings.KeepReads = keep.Checked; settings.Save(); };
+
+        AddLine(24, 466 + more, 392);
+        version = AddText("", 24, 477 + more, 260, 36, Dim);
+        version.TextAlign = ContentAlignment.MiddleLeft;
+        update = AddButton("", 294, 477 + more, 122, 36);
+        update.ForeColor = Gold;
+        update.Click += (_, _) => UpdatePressed?.Invoke();
+
+        AddButton("Quit PoETool", 24, 526 + more, 122, 36).Click += (_, _) => QuitPressed?.Invoke();
+        AddButton("How it works", 159, 526 + more, 122, 36).Click += (_, _) => IntroPressed?.Invoke();
+        var close = AddButton("Close", 294, 526 + more, 122, 36);
+        close.Click += (_, _) => Close();
+        AcceptButton = null;
+        ActiveControl = close;
+        ResumeLayout();
+        Listen(null);
+        ShowFilter();
+        ShowUpdate();
+    }
+
+    public void ShowUpdate()
+    {
+        (version.Text, version.ForeColor) = updater.Newer is { } newer ? ($"Version {newer} is ready, you have {Updater.Current}.", Soft) : ($"Version {Updater.Current}", Dim);
+        update.Visible = updater.Newer is not null;
+        (update.Text, update.Enabled) = updater.Busy ? ("Updating…", false) : ("Update", true);
+    }
+
+    public void ShowFilter()
+    {
+        get.Text = filter.IsOn ? "Stop updating" : "Get live filters";
+        (filterHint.Text, filterHint.ForeColor) = filter.Status != ""
+            ? (filter.Status, filter.Failed ? Warning : Dim)
+            : ("Adds 7 filters to the game, Soft to Uber Plus Strict, sorted by market prices. Your own filters are not touched.", Dim);
+    }
+
+    private async void SwitchFilter()
+    {
+        if (filter.IsOn) filter.TurnOff();
+        else
+        {
+            filter.TurnOn();
+            ShowFilter();
+            await filter.Update(); // A newer version, if there is one, can take a moment.
+            if (IsDisposed) return;
+        }
+        ShowFilter();
+    }
+
+    private void AddHotkey(Hotkey hotkey, string what, int y)
+    {
+        AddText(what, 24, y + 2, 210, 32, Soft).TextAlign = ContentAlignment.MiddleLeft;
+        var button = AddButton("", 246, y, 170, 36);
+        button.ForeColor = Gold;
+        button.Click += (_, _) => Listen(listening == hotkey ? null : hotkey);
+        rows.Add((hotkey, button));
+    }
+
+    /// The hotkey could not be registered when the game came to the front.
+    public void ShowTaken(Hotkey hotkey) => Hint($"{Hotkey.Name(hotkey.Keys)} is used by another program. Click it to pick other keys.", Warning);
+
+    private void Listen(Hotkey? to)
+    {
+        listening = to;
+        foreach (var (hotkey, button) in rows)
+        {
+            button.Text = hotkey == to ? "Press keys…" : hotkey.Keys == Keys.None ? "Off" : Hotkey.Name(hotkey.Keys).Replace("+", " + ");
+            button.BackColor = hotkey == to ? Color.FromArgb(62, 52, 36) : Raised;
+        }
+        Hint(to is not null ? "Ctrl, Shift or Alt with another key, or an F key.\nEsc to cancel, Delete to turn it off." : "Works while the game is in front. Click the keys to change them.", Dim);
+    }
+
+    private void Hint(string text, Color color) => (hint.Text, hint.ForeColor) = (text, color);
+
+    protected override bool ProcessCmdKey(ref Message m, Keys pressed)
+    {
+        if (listening is not { } hotkey)
+        {
+            if (pressed != Keys.Escape) return base.ProcessCmdKey(ref m, pressed);
+            Close();
+            return true;
+        }
+        var key = pressed & Keys.KeyCode;
+        if (pressed == Keys.Escape) Listen(null);
+        else if (pressed == Keys.Delete) Choose(hotkey, Keys.None);
+        else if (key is Keys.ControlKey or Keys.ShiftKey or Keys.Menu) { } // Waiting for the rest.
+        else if (!Hotkey.IsUsable(pressed)) Hint($"{Hotkey.Name(pressed)} can't be used. Try Ctrl, Shift or Alt with another key, or an F key.", Warning);
+        else if (pressed != hotkey.Keys && !Hotkey.IsFree(pressed)) Hint($"{Hotkey.Name(pressed)} is used by another program. Try something else.", Warning);
+        else if (rows.Any(r => r.Hotkey != hotkey && r.Hotkey.Keys == pressed)) Hint($"{Hotkey.Name(pressed)} already does something else here.", Warning);
+        else Choose(hotkey, pressed);
+        return true;
+    }
+
+    private void Choose(Hotkey hotkey, Keys chosen)
+    {
+        hotkey.Change(chosen);
+        Listen(null);
+    }
+
+    protected override void OnDeactivate(EventArgs e)
+    {
+        base.OnDeactivate(e);
+        if (listening is not null) Listen(null);
+    }
+}

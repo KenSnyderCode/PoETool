@@ -1,0 +1,8 @@
+bin/
+obj/
+debug/
+__pycache__/
+# Pictures of our own game and notes from trying things stay on our own computer
+tests/rings/
+tests/*.png
+tests/swap_result.txt

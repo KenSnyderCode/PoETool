@@ -1,0 +1,124 @@
+# PoETool
+
+A small helper for Path of Exile 2 on Windows: it shows how rare each modifier on an item is, checks
+what an item sells for, and gives you loot filters that follow market prices.
+
+## Get it
+
+1. Download **[PoETool.zip](https://github.com/KenSnyderCode/PoETool/releases/latest/download/PoETool.zip)**
+2. Extract it wherever you want
+3. Double-click **Run me - PoETool** and click **Get started**
+
+Windows may say it does not know the program, because it is new and not signed. Click **More info**, then
+**Run anyway**. To remove it, use Windows' list of installed apps.
+
+## What it does
+
+Hold Alt over an item in Path of Exile 2 and see how rare each modifier roll is, next to the
+game's own tier labels. English client.
+
+Works on all weapons, armour, shields, foci, quivers, jewellery, belts, jewels, flasks and charms.
+Not on waystones, tablets, relics and Time-Lost jewels, because nobody publishes weights for them.
+Uniques show nothing: their modifiers are not rolled.
+
+The number is the chance that a random prefix (or suffix) on that item, at its item level, is that
+modifier at that tier **or better**. All PoE2 weights are community estimates. They come from poe2db,
+or from Craft of Exile where poe2db has none. `*` in front means neither knows this modifier on this
+item, so the weight is borrowed from another kind of item. `n/a` means no weight is known.
+
+Moving dots mean a line is still being read; `?` means every approach failed on it. The numbers stay
+until you release Alt.
+
+**Ctrl+B** over an item opens it in Craft of Exile's emulator, in your browser. It works with Alt held
+too, and only while the game is in front. Change the keys in the window that opens at the start; later,
+double-click the tray icon or start PoETool again to get it back.
+
+**Ctrl+D** over an item checks its price, in a window over the game. Pick the modifiers that matter and click Search
+to see what others ask for similar items on the official trade site. For an unidentified unique, pick which one it could
+be from the pictures. Currency and other stackable things show their poe.ninja price at once. It searches only when
+you click, keeps to the trade site's limits, and buys nothing. Like other price checkers it uses the addresses behind the
+trade site, which GGG does not officially offer to tools; turn the hotkey off if you would rather not.
+
+**Live loot filters.** "Get live filters" in the window adds seven filters to the game's folder, `PoETool 0 Soft`
+to `PoETool 6 Uber Plus Strict`. They are NeverSink's standard filters (the ones FilterBlade starts from) with drops
+moved between their own tiers by market prices; colours and sounds stay. Nobody's own filters are read, changed
+or deleted, and a file with one of these names that PoETool did not make is left alone. Select one in the game's
+options. The game keeps the filter in memory, so the files can change at any time while playing; it reads them again
+when going through character select, or with `/reloaditemfilter` in chat (tried in the game on 2026-12-27).
+The game drops a filter completely over one bad line, so every filter is checked before it is written.
+
+- The standard filters come with the program (`data/filters`, MIT licence). Once a day it checks NeverSink's GitHub
+  for a newer release and gets that
+- An Exalted Orb always shows, in the lowest tier. Things worth less go to the filter's cheap tier, which the
+  strict versions hide and the soft ones show
+- A unique's base can hide several uniques. If all are valuable it gets the top tiers; if only some are (Heavy
+  Belt can be Headhunter), it gets FilterBlade's calmer "might be good" sound and blue star
+- "Hide uniques worth less than" (off at first) is for people who don't want to list cheap uniques one by one. A base
+  stays when any unique it can be is worth the amount. Uniques with special features, such as a corrupted
+  enchantment or extra sockets, still show, because their price can be very different. Stackable things are not affected
+- Items with few trades stay where NeverSink put them. Uncut gems and waystones are not touched
+- Normal bases that are worth a lot are highlighted, by item level. Nobody publishes their prices, so this is a list,
+  `data/bases.json`, kept by hand; the daily price update sends it to everyone. It started as NeverSink's own list of
+  2026-12-17, which his standard filters no longer have
+- Prices are poe.ninja's. A GitHub Action in KenSnyderCode/PoETool runs `tools/build_prices.py` once a day and every
+  copy of PoETool fetches the result; `data/prices.json` is what it starts with
+
+It takes one picture of the screen per Alt press and does all its attempts on that picture. The only
+thing it ever sends to the game is its own copy keys, Ctrl+C, once per press of the hotkey (and once more with Alt if the text came without the modifiers' details). That
+puts the item's text on the clipboard and in the link to Craft of Exile. It does not read the game's memory.
+
+**Updates.** Once a day it looks on GitHub for a newer version. When there is one, the window and the tray menu have an
+**Update** button. Nothing is downloaded until you click it, and you can stay on the version you have. The download
+is checked against the release's checksum, then takes the place of the old version and keeps your settings.
+
+## For developers
+
+Needs the .NET 10 SDK in `%LOCALAPPDATA%\Microsoft\dotnet`. The program is one file. Started from anywhere, it copies
+itself to `%LOCALAPPDATA%\PoETool`, adds a Start menu entry and an entry in Windows' installed apps, and starts.
+Starting a newer one replaces it. Make the zip with `tools\make_zip.cmd`. Set `POETOOL_TEST` to a word to try an
+installation beside the real one.
+
+- Build and run: `run.cmd` (closes a running copy first)
+- Tray icon: double-click for settings, right-click to quit or open the debug folder. With "Keep screenshots"
+  ticked, that folder holds full game screenshots of the last 20 reads
+- Names for the price check after a patch: `python tools/build_trade.py`. Tests without the game or the trade site,
+  see `PriceTest.cs`: `--trade`, `--spot`, `--panel`, `--live`, `--limits`
+- Refresh weights after a patch: `python tools/build_weights.py`, then `run.cmd`
+- Test on a picture: `PoETool.exe --image in.png out.png`
+- Check a folder of pictures: `PoETool.exe --image folder out`
+- Refresh prices by hand: `python tools/build_prices.py`
+- Make a filter and list what moved: `PoETool.exe --filter in.filter out.filter [10]`, then check it with
+  `python tests/check_filter.py in.filter out.filter [10]` (the number hides uniques worth less than that)
+- Picture of the settings window: `PoETool.exe --window out.png`; of the introduction: `--intro out.png first`
+- See when the game picks up a changed filter: `python tests/swap_test.py`
+- See the dots animation as pictures: `PoETool.exe --frames in.png folder`
+- See the Craft of Exile link for a copied item: `PoETool.exe --craft item.txt link.txt`
+- See what the update check finds, without installing it: `PoETool.exe --update out.txt`. A copy built with `run.cmd`
+  never offers updates
+- New version: raise `<Version>` in `PoETool.csproj`, run `tools\make_zip.cmd`, and publish `bin\PoETool.zip` as a GitHub
+  release with the tag `v` and that number. That is what offers it to everyone
+- Check copied item texts: `PoETool.exe --items folder report.txt`
+- Check every tier is recognised: `PoETool.exe --selftest report.txt`
+
+Code: `Program.cs` Alt loop and tray, `Tooltip.cs` finds the item and its rows, `ItemKind.cs`
+which weights an item uses, `ScreenText.cs` text
+recognition and clean-up, `Weights.cs` matching and chances, `Overlay.cs` drawing,
+`Hotkey.cs` and `CraftOfExile.cs` the Craft of Exile hotkey,
+`LootFilter.cs` sorts the filter by price, `FilterUpdater.cs` keeps it up to date,
+`Settings.cs` and `SettingsWindow.cs` the options, `IntroWindow.cs` the introduction, `Installation.cs` setting itself up,
+`Updater.cs` newer versions,
+the price check: `PriceCheck.cs` from hotkey to window, `TradeItem.cs` and `TradeData.cs` read the copied item,
+`FilterMaker.cs` and `TradeFilters.cs` what to search for, `TooltipSpot.cs` finds the lines on the screen,
+`TradeSite.cs` searches, `PriceView.cs` draws, `GoodsView.cs` has the prices of currency, `PanelView.cs` what both
+look like, `PricePanel.cs` is the window,
+`DarkWindow.cs` the look of both windows, `Startup.cs` starting with Windows.
+
+## Thanks
+
+- Modifier weights: [poe2db](https://poe2db.tw) and [Craft of Exile](https://www.craftofexile.com)
+- Loot filters: [NeverSink](https://github.com/NeverSinkDev/NeverSink-Filter-for-PoE2), MIT licence in `data/filters`
+- Prices: [poe.ninja](https://poe.ninja), in Exalted Orbs, in `data/prices.json`
+- Names and rules of the price check: [Exiled Exchange 2](https://github.com/Kvan7/Exiled-Exchange-2), MIT licence in `data/trade-LICENSE.txt`
+- Font: Mate SC, SIL Open Font License in `assets`
+
+PoETool is free and not for sale. This product isn't affiliated with or endorsed by Grinding Gear Games in any way.
