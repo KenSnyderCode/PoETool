@@ -186,7 +186,8 @@ static class Program
 }
 
 /// Tray icon, the Alt loop (one Alt press, one look at the screen) and the hotkeys.
-/// A hotkey sends the game one copy per press; nothing else is ever sent to it.
+/// A hotkey sends the game one copy per press, and a click on a search for the stash fills in its search box;
+/// nothing else is ever sent to it.
 /// The game pins the tooltip while Alt is held, so the numbers stay until Alt is released.
 class App : ApplicationContext
 {
@@ -203,6 +204,7 @@ class App : ApplicationContext
     private readonly Hotkey hotkey, priceKeys;
     private readonly PriceCheck prices;
     private readonly TradeBrowser browser = new();
+    private readonly StashHelper stash;
     /// Every hotkey and what it does, for the settings window.
     private readonly List<(Hotkey Hotkey, string What)> hotkeys = [];
     private readonly Updater updater = new();
@@ -245,6 +247,7 @@ class App : ApplicationContext
         priceKeys.Pressed += CheckPrice;
         hotkeys.Add((priceKeys, PriceLabel));
         prices = new PriceCheck(AppContext.BaseDirectory, font, settings, browser, Say);
+        stash = new StashHelper(settings, font, Say);
         timer.Tick += (_, _) => Tick();
         timer.Start();
         hourly.Tick += (_, _) => { UpdateFilter(); CheckForUpdate(); };
@@ -308,6 +311,7 @@ class App : ApplicationContext
                 window?.ShowTaken(keys);
                 Say($"{Hotkey.Name(keys.Keys)} is used by another program. Double-click this icon to pick other keys.");
             }
+        stash.Follow(game);
         if (!Native.AltHeld || keepClear) game = null;
         if (game is null)
         {
@@ -443,6 +447,7 @@ class App : ApplicationContext
         hourly.Stop();
         foreach (var (keys, _) in hotkeys) keys.Dispose();
         prices.Dispose();
+        stash.Dispose();
         browser.Dispose();
         tray.Visible = false;
         base.ExitThreadCore();

@@ -9,7 +9,7 @@ static class Native
     public const int SW_SHOWNOACTIVATE = 4;
     public const uint SWP_NOSIZE = 1, SWP_NOMOVE = 2, SWP_NOACTIVATE = 0x10;
     public static readonly nint HWND_TOPMOST = -1;
-    private const ushort VK_SHIFT = 0x10, VK_CONTROL = 0x11, VK_MENU = 0x12, VK_C = 0x43;
+    private const ushort VK_SHIFT = 0x10, VK_CONTROL = 0x11, VK_MENU = 0x12, VK_C = 0x43, VK_A = 0x41, VK_F = 0x46, VK_V = 0x56, VK_BACK = 8, VK_RETURN = 13;
 
     [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
     [DllImport("user32.dll")] private static extern nint GetForegroundWindow();
@@ -36,6 +36,9 @@ static class Native
     [StructLayout(LayoutKind.Sequential)] private struct INPUT { public uint Type; public KEYBDINPUT Keyboard; public ulong Padding; }
     [StructLayout(LayoutKind.Sequential)] private struct RECT { public int Left, Top, Right, Bottom; }
     [StructLayout(LayoutKind.Sequential, Pack = 1)] private struct BLENDFUNCTION { public byte Op, Flags, Alpha, Format; }
+
+    public static bool LeftHeld => IsDown((ushort)(GetSystemMetrics(23) != 0 ? 2 : 1)); // With the buttons swapped it is the other one.
+    [DllImport("user32.dll")] private static extern int GetSystemMetrics(int what);
 
     public static bool AltHeld => IsDown(VK_MENU);
 
@@ -75,12 +78,35 @@ static class Native
         }
     }
 
+    /// Goes to the game's search box, replaces what is in it by the clipboard or by nothing, and leaves it again.
+    public static async Task PressSearch(bool paste)
+    {
+        const int Between = 30; // The game misses keys that come too soon.
+        List<INPUT> Tap(params ushort[] keys) => [.. keys.SelectMany(k => new[] { Key(k), Key(k, up: true) })];
+        bool control = !IsDown(VK_CONTROL);
+        var first = new List<INPUT>();
+        if (IsDown(VK_SHIFT)) first.Add(Key(VK_SHIFT, up: true));
+        if (IsDown(VK_MENU)) first.Add(Key(VK_MENU, up: true));
+        if (control) first.Add(Key(VK_CONTROL));
+        try
+        {
+            Send([.. first, .. Tap(VK_F)]);
+            await Task.Delay(Between);
+            Send(Tap(VK_A));
+            await Task.Delay(Between);
+            if (paste) Send(Tap(VK_V));
+        }
+        finally { Send([Key(VK_CONTROL, up: true)]); }
+        await Task.Delay(Between);
+        Send(paste ? Tap(VK_RETURN) : Tap(VK_BACK, VK_RETURN));
+    }
+
     private static INPUT Key(ushort key, bool up = false) =>
         new() { Type = 1, Keyboard = new() { Key = key, Scan = (ushort)MapVirtualKey(key, 0), Flags = up ? 2u : 0 } };
 
     private static void Send(List<INPUT> keys)
     {
-        if (keys.Count > 0 && SendInput(keys.Count, [.. keys], Marshal.SizeOf<INPUT>()) != keys.Count) throw new Win32Exception("Windows blocked the copy keys.");
+        if (keys.Count > 0 && SendInput(keys.Count, [.. keys], Marshal.SizeOf<INPUT>()) != keys.Count) throw new Win32Exception("Windows blocked the keys for the game.");
     }
 
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(nint window);

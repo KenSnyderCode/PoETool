@@ -57,12 +57,91 @@ static class PriceTest
                 File.WriteAllLines(travels, said);
                 return 0;
 
+            // PoETool --stash folder out: whether the stash is open in each picture, with the buttons drawn on the first three
+            // that have it, and whether the searches find what they should. Out is a folder.
+            case ["--stash", var shots, var output]:
+                Directory.CreateDirectory(output);
+                File.WriteAllLines(Path.Combine(output, "stash.txt"), Stash(shots, output, font));
+                return 0;
+
             // PoETool --limits out.txt: whether it keeps to the limits of the trade site.
             case ["--limits", var limits]:
                 File.WriteAllLines(limits, Limits());
                 return 0;
         }
         return null;
+    }
+
+    private static List<string> Stash(string shots, string output, string font)
+    {
+        var lines = new List<string>();
+        void Check(string what, bool good) => lines.Add((good ? "ok     " : "WRONG  ") + what);
+        // Every number against every limit.
+        var wrong = new List<string>();
+        for (int least = 1; least <= 999; least++)
+        {
+            var pattern = new System.Text.RegularExpressions.Regex(@"^x: \+" + StashSearch.AtLeast(least));
+            for (int n = 0; n <= 1200; n++) if (pattern.IsMatch($"x: +{n}% (augmented)") != n >= least) wrong.Add($"{n} for {least}");
+        }
+        Check($"numbers {string.Join(", ", wrong.Take(5))}", wrong.Count == 0);
+        var terms = StashSearch.Terms();
+        int longest = 0;
+        foreach (var t in terms) t.On = StashSearch.IsOnBar(t);
+        for (int least = 1; least <= 199; least++) { foreach (var t in terms) t.Set(least); longest = Math.Max(longest, StashSearch.Text(terms).Length); }
+        Check($"longest search of the buttons {longest} of {StashSearch.Longest}", longest <= StashSearch.Longest);
+        // An item with each, on the limit and one short of it.
+        void Finds(string id, int least, string item, bool expected)
+        {
+            var some = StashSearch.Terms();
+            var one = some.First(t => t.Id == id);
+            one.On = true;
+            one.Set(least);
+            Check($"{(expected ? "finds" : "skips")} {StashSearch.Text(some)} in {item.ReplaceLineEndings(" / ")}", (!one.HasNumber || one.Least == least) && StashSearch.Matches(StashSearch.Text(some), item) == expected);
+        }
+        foreach (var (id, has, item) in new[]
+        {
+            ("rarity", 25, "Item Rarity: +25% (augmented)\nMonster Rarity: +99% (augmented)"), ("pack", 17, "Pack Size: +17% (augmented)"), ("monsters", 48, "Item Rarity: +99% (augmented)\nMonster Rarity: +48% (augmented)"),
+            ("effect", 13, "Monster Effectiveness: +13% (augmented)"), ("mods", 5, "Revives Available: 1 (augmented)"), ("tier", 14, "Waystone (Tier 14)"),
+            ("speed", 30, "30% increased Movement Speed"), ("life", 105, "+105 to maximum Life"), ("shield", 48, "+48 to maximum Energy Shield"), ("mana", 9, "+9 to maximum Mana"), ("spirit", 50, "+50 to Spirit"),
+            ("elemental", 41, "+41% to Fire Resistance"), ("elemental", 12, "+12% to Cold and Lightning Resistances"), ("all", 16, "+16% to all Elemental Resistances"), ("chaos", 23, "+23% to Chaos Resistance"),
+            ("chaos", 10, "+10% to Fire and Chaos Resistances"), ("found", 18, "18% increased Rarity of Items found"), ("levels", 3, "+3 to Level of all Minion Skills"), ("attack", 8, "8% increased Attack Speed"),
+            ("cast", 20, "20% increased Cast Speed"), ("spell", 119, "119% increased Spell Damage"), ("critical", 34, "34% increased Critical Hit Chance"),
+            ("level", 82, "Item Level: 82"), ("level", 82, "Body Armour: Item Level 82"), ("quality", 20, "Quality: +20% (augmented)"),
+        }) { Finds(id, has, item, true); Finds(id, has + 1, item, false); }
+        foreach (int many in new[] { 7, 8 }) { Finds("mods", many, "Revives Available: 0\nCorrupted", true); Finds("mods", many, "Revives Available: 0", false); Finds("mods", many, "Revives Available: 1\nCorrupted", false); }
+        foreach (var (id, item, skipped) in new[] { ("rare", "Rarity: Rare", "Rarity: Unique"), ("unique", "Rarity: Unique", "Rarity: Rare"), ("corrupted", "Rarity: Rare\nCorrupted", "Rarity: Rare"), ("clean", "Rarity: Rare", "Rarity: Rare\nCorrupted"), ("unknown", "Unidentified", "Rarity: Rare") })
+            { Finds(id, 0, item, true); Finds(id, 0, skipped, false); }
+
+        var clock = Stopwatch.StartNew();
+        for (int i = 0; i < 50; i++) StashSpot.Look(new Rectangle(0, 0, 2560, 1440));
+        double took = clock.Elapsed.TotalMilliseconds / 50, busy = Process.GetCurrentProcess().TotalProcessorTime.TotalMilliseconds;
+        for (int i = 0; i < 50; i++) StashSpot.Look(new Rectangle(0, 0, 2560, 1440));
+        lines.Add($"a look at the screen takes {took:0.0} ms, {(Process.GetCurrentProcess().TotalProcessorTime.TotalMilliseconds - busy) / 50:0.0} ms of it work");
+        int drawn = 0;
+        foreach (var path in Directory.GetFiles(shots, "*.png").Order())
+        {
+            using var picture = Load(path);
+            var (spot, score, tiers) = StashSpot.Look(picture);
+            lines.Add($"{Path.GetFileName(path)} {score:0.00} {(spot.Open ? "open" : "-")}{(spot.IsMaps ? " maps" : "")}{(spot.Covered ? " covered" : "")}{(spot.HasText ? " text" : "")}, {tiers} tiers");
+            if (!spot.Open || !spot.IsMaps && drawn >= 3) continue;
+            drawn++;
+            var shown = StashSearch.Terms();
+            foreach (var t in shown) t.On = t.Id is "rarity" or "mods" or "life" or "clean";
+            if (drawn > 1) shown.First(t => t.Id == "mods").Set(8);
+            float scale = TooltipSpot.Scale(picture.Height);
+            foreach (StashPanel view in spot.IsMaps ? new StashPanel[] { new StashBarView(shown, picture.Size, font), new StashListView(shown, picture.Size, font) } : [new StashListView(shown, picture.Size, font)])
+                using (view)
+                {
+                    view.Draw(0, out _).Dispose();
+                    if (view is StashListView && drawn == 2) { view.Click(new((int)(286 * scale), (int)(63 * scale))); if (!view.IsTyping) lines.Add("WRONG  typing"); }
+                    if (view is StashListView && drawn == 3) view.Move(new((int)(120 * scale), (int)(123 * scale)));
+                    using var bar = view.Draw(0, out var corner);
+                    using var g = Graphics.FromImage(picture);
+                    g.DrawImage(bar, new Rectangle(corner, bar.Size));
+                }
+            picture.Save(Path.Combine(output, $"bar{drawn}.png"));
+        }
+        return lines;
     }
 
     private static Prices Known => Prices.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "data", "prices.json"))) with { League = "Test League" };

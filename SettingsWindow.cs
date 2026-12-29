@@ -6,6 +6,8 @@ class SettingsWindow : DarkWindow
 {
     /// The height of the part about travelling.
     private const int Travel = 150;
+    /// And of the line about the stash.
+    private const int Stash = 28;
 
     /// The hotkeys, each with its button.
     private readonly List<(Hotkey Hotkey, Button Button)> rows = [];
@@ -28,7 +30,7 @@ class SettingsWindow : DarkWindow
         SuspendLayout();
         // Room for hotkeys after the first.
         int more = 44 * (hotkeys.Count - 1);
-        ClientSize = new Size(440, 584 + more + Travel);
+        ClientSize = new Size(440, 584 + more + Travel + Stash);
         AddTitle("PoETool", 24, 18, 392);
         AddText("Hold Alt over an item in Path of Exile 2 to see how rare each modifier is. Keeps running when you close this window.", 24, 60, 392, 44, Soft);
         AddLine(24, 114, 392);
@@ -84,6 +86,9 @@ class SettingsWindow : DarkWindow
         more += Travel;
         AddLine(24, 388 + more, 392);
 
+        var stash = AddCheck("Search buttons and list at the open stash", 24, 400 + more, 392, settings.StashButtons);
+        stash.CheckedChanged += (_, _) => { settings.StashButtons = stash.Checked; settings.Save(); };
+        more += Stash;
         var startup = AddCheck("Start with Windows", 24, 400 + more, 392, Startup.IsOn);
         startup.CheckedChanged += (_, _) => Startup.Set(startup.Checked);
         var keep = AddCheck("Keep screenshots of the last 20 reads, for fixing misreads", 24, 428 + more, 392, settings.KeepReads);

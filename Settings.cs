@@ -22,6 +22,10 @@ class Settings
     /// Whether an offer has "Go to hideout", which takes a login in PoETool's own browser window.
     public bool TravelByClick { get; set; }
 
+    /// Whether the open stash has buttons and a list to search it with, and the least each of them asks for.
+    public bool StashButtons { get; set; } = true;
+    public Dictionary<string, int> StashNumbers { get; set; } = [];
+
     /// The newest version the player has been told about, to say it once.
     public string ToldVersion { get; set; } = "";
     /// Whether the introduction has been shown.

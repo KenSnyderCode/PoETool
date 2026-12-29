@@ -53,6 +53,15 @@ in that window, out of sight, and presses the site's own "Travel to Hideout" but
 because the item is sold or you are signed out, it shows you the page. GGG does not officially offer this to tools, and it happens with
 your account, so use it at your own risk; without it, "Go to seller" leaves the last click to you.
 
+**Search in the stash.** Click in the game's own "Highlight Items" box and a list opens beside it with what people often look
+for: movement speed, life, resistances, rarity of items found and more, item level, corrupted or not, and waystones. A
+click turns one on, and items have to match everything that is on. Click a number to type another, or turn the mouse wheel on
+it. The list fills in the search box with regular expressions; clearing that box turns them off, and a click elsewhere closes the list.
+The stash tab for waystones also has five buttons under it, for item rarity, pack size, monster rarity, effectiveness
+and modifiers. A waystone's text does not say how many modifiers it has, so that one goes by its revives, one less for
+each modifier. From six on there are none left, so 6 also finds waystones with more, and 7 or 8 finds the corrupted ones
+with six or more: the game's search has no way to tell those apart. All of it can be turned off in the settings.
+
 **Live loot filters.** "Get live filters" in the window adds seven filters to the game's folder, `PoETool 0 Soft`
 to `PoETool 6 Uber Plus Strict`. They are NeverSink's standard filters (the ones FilterBlade starts from) with drops
 moved between their own tiers by market prices; colours and sounds stay. Nobody's own filters are read, changed
@@ -83,9 +92,11 @@ The game drops a filter completely over one bad line, so every filter is checked
 - Prices are poe.ninja's. A GitHub Action in KenSnyderCode/PoETool runs `tools/build_prices.py` once a day and every
   copy of PoETool fetches the result; `data/prices.json` is what it starts with
 
-It takes one picture of the screen per Alt press and does all its attempts on that picture. The only
-thing it ever sends to the game is its own copy keys, Ctrl+C, once per press of the hotkey (and once more with Alt if the text came without the modifiers' details). That
-puts the item's text on the clipboard and in the link to Craft of Exile. It does not read the game's memory.
+It takes one picture of the screen per Alt press and does all its attempts on that picture. To see whether the stash is
+open it looks at a few small parts of the screen a few times a second. It sends the game only two things: its own copy
+keys, Ctrl+C, once per press of the hotkey (and once more with Alt if the text came without the modifiers' details), which
+puts the item's text on the clipboard and in the link to Craft of Exile; and, for a click on a search for the stash, the
+keys that fill in the search box (Ctrl+F, Ctrl+A, Ctrl+V, Enter). It does not read the game's memory.
 
 **Updates.** Once a day it looks on GitHub for a newer version. When there is one, the window and the tray menu have an
 **Update** button. Nothing is downloaded until you click it, and you can stay on the version you have. The download
@@ -102,7 +113,7 @@ installation beside the real one.
 - Tray icon: double-click for settings, right-click to quit or open the debug folder. With "Keep screenshots"
   ticked, that folder holds full game screenshots of the last 20 reads
 - Names for the price check after a patch: `python tools/build_trade.py`. Tests without the game or the trade site,
-  see `PriceTest.cs`: `--trade`, `--spot`, `--panel`, `--live`, `--limits`, `--travel`
+  see `PriceTest.cs`: `--trade`, `--spot`, `--panel`, `--live`, `--limits`, `--travel`, `--stash`
 - Refresh weights after a patch: `python tools/build_weights.py`, then `run.cmd`
 - Test on a picture: `PoETool.exe --image in.png out.png`
 - Check a folder of pictures: `PoETool.exe --image folder out`
@@ -131,6 +142,8 @@ the price check: `PriceCheck.cs` from hotkey to window, `TradeItem.cs` and `Trad
 `FilterMaker.cs` and `TradeFilters.cs` what to search for, `TooltipSpot.cs` finds the lines on the screen,
 `TradeSite.cs` searches, `PriceView.cs` draws, `OfferCard.cs` shows a whole offer, `GoodsView.cs` has the prices of currency, `PanelView.cs` what both
 look like, `PricePanel.cs` is the window, `TradeBrowser.cs` travels to hideouts,
+the stash search: `StashSearch.cs` makes the regular expressions, `StashSpot.cs` sees whether the stash is open and on which tab, `StashViews.cs` draws the
+buttons and the list, `StashHelper.cs` shows them and fills in the search box,
 `DarkWindow.cs` the look of both windows, `Startup.cs` starting with Windows.
 
 ## Thanks
