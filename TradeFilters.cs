@@ -1,9 +1,11 @@
+using System.Globalization;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 
 namespace PoETool;
 
 /// One thing a search can ask for, with its limits.
-class TradeFilter
+partial class TradeFilter
 {
     /// The trade site's ids for it; any one of them will do. Or one of our own, "item.dps", for what is no modifier.
     public required string[] Ids;
@@ -14,6 +16,8 @@ class TradeFilter
     /// Whether it has to be fractured on the others as well. To craft on it does, to use it hardly matters.
     public bool MustBeFractured;
     public bool On, Hidden, Not;
+    /// The filters for the lines of one modifier that are switched together, this one included.
+    public List<TradeFilter>? Together;
     /// A modifier Exiled Exchange 2 only offers as part of a total or a property.
     public bool Extra;
     public double Value;
@@ -36,6 +40,30 @@ class TradeFilter
     public bool HasLimit => Min is not null || Max is not null;
     /// Whether a lower number is the better one here.
     public bool LowerIsBetter => Min is null && Max is not null;
+
+    /// The player took its limit away; any value will do, until they type one again.
+    public bool AnyValue;
+
+    [GeneratedRegex(@"^(?<low>-?\d+(\.\d+)?)-(?<high>-?\d+(\.\d+)?)$")] private static partial Regex Between();
+
+    /// Takes what the player typed: "150", "150-170", "<170", ">150", or nothing for any value. False when it is no number.
+    public bool Type(string typed)
+    {
+        var text = typed.Replace(" ", "").Replace(',', '.').TrimEnd('+', '%');
+        double Number(string t) => Math.Round(double.Parse(t, CultureInfo.InvariantCulture), 2);
+        bool Is(string t) => double.TryParse(t, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out _);
+        if (text == "") (Min, Max, AnyValue) = (null, null, true);
+        else if (Between().Match(text) is { Success: true } both)
+        {
+            double a = Number(both.Groups["low"].Value), b = Number(both.Groups["high"].Value);
+            (Min, Max, AnyValue) = (Math.Min(a, b), Math.Max(a, b), false);
+        }
+        else if (text[0] is '<' or '>' && Is(text[1..])) (Min, Max, AnyValue) = text[0] == '<' ? ((double?)null, (double?)Number(text[1..]), false) : (Number(text[1..]), null, false);
+        // A number alone changes the limit that is there.
+        else if (Is(text)) (Min, Max, AnyValue) = LowerIsBetter ? ((double?)null, (double?)Number(text), false) : (Number(text), null, false);
+        else return false;
+        return true;
+    }
 
     /// How far one turn of the mouse wheel goes.
     public void Change(int steps)

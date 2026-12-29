@@ -40,6 +40,7 @@ class FilterMaker(TradeItem item, TradeData data, double range)
         AddNoCannon();
         AddRest(s => s);
         AddEither(mustBeFractured: true);
+        AddUnrevealed();
         return filters;
     }
 
@@ -84,6 +85,7 @@ class FilterMaker(TradeItem item, TradeData data, double range)
         AddNoCannon();
         AddRest(AsExplicit);
         AddEither(mustBeFractured: false);
+        AddUnrevealed();
         return filters;
     }
 
@@ -96,6 +98,32 @@ class FilterMaker(TradeItem item, TradeData data, double range)
         {
             var lines = f.Sources.Select(s => s.Line).ToHashSet();
             filters.RemoveAll(o => o.Kind == "explicit" && lines.SetEquals(o.Sources.Select(s => s.Line)));
+            AddHybrids(f);
+        }
+    }
+
+    /// A hybrid modifier that has the same as a fractured one next to something else. Its half of the sum has no filter
+    /// yet, which would leave a line without one and make the hybrid look like its other half only.
+    private void AddHybrids(TradeFilter fractured)
+    {
+        var stat = fractured.Sources[0].Line.Stat;
+        foreach (var mod in item.Mods.Where(m => m.IsRolled && m.Kind != "fractured" && m.Lines.Count > 1 && m.Lines.Any(l => l.Stat.Ref == stat.Ref)))
+        {
+            var kind = filters.Any(f => f.Kind == mod.Kind && f.Sources is [var s] && s.Mod == mod) ? mod.Kind : "explicit";
+            var group = new List<TradeFilter>();
+            foreach (var line in mod.Lines)
+            {
+                var own = filters.FirstOrDefault(f => f.Kind == kind && f.Sources is [var s] && ReferenceEquals(s.Line, line));
+                if (own is null && line.Stat.Ref == stat.Ref && line.Stat.Ids.ContainsKey(kind))
+                {
+                    var source = item.Totals().SelectMany(t => t.Sources).First(s => ReferenceEquals(s.Line, line));
+                    own = Make(new(line.Stat, kind, [source]));
+                    (own.On, own.Hidden, own.Extra) = (false, true, true);
+                    filters.Add(own);
+                }
+                if (own is not null) group.Add(own);
+            }
+            if (group.Count == mod.Lines.Count) foreach (var f in group) f.Together = group;
         }
     }
 
@@ -410,6 +438,22 @@ class FilterMaker(TradeItem item, TradeData data, double range)
         {
             Ids = data.Pseudo($"# Empty {which}Modifiers").Ids["pseudo"], Text = $"{count} empty {which.ToLowerInvariant().Trim()} {(count == 1 ? "modifier" : "modifiers")}".Replace("  ", " "),
             Kind = "empty", On = on, Hidden = !on, Value = count, Min = count,
+        });
+    }
+
+    /// How many desecrated modifiers are still to be revealed. A unique with some is another thing than one without; on
+    /// others it is there to pick. With both sides, each can be picked too.
+    private void AddUnrevealed()
+    {
+        int before = item.UnrevealedPrefixes, after = item.UnrevealedSuffixes;
+        if (before > 0 && after > 0) Add("", before + after, item.IsUnique, false);
+        if (before > 0) Add("Prefix ", before, item.IsUnique && after == 0, after > 0);
+        if (after > 0) Add("Suffix ", after, item.IsUnique && before == 0, before > 0);
+
+        void Add(string side, int count, bool on, bool hidden) => filters.Add(new()
+        {
+            Ids = data.Pseudo($"# Unrevealed {side}Modifiers").Ids["pseudo"], Text = $"{count} unrevealed {side.ToLowerInvariant()}{(count == 1 ? "modifier" : "modifiers")}",
+            Kind = "unrevealed", On = on, Hidden = hidden, Value = count, Min = count,
         });
     }
 

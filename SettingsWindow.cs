@@ -4,6 +4,9 @@ namespace PoETool;
 /// running in the tray.
 class SettingsWindow : DarkWindow
 {
+    /// The height of the part about travelling.
+    private const int Travel = 150;
+
     /// The hotkeys, each with its button.
     private readonly List<(Hotkey Hotkey, Button Button)> rows = [];
     private readonly System.Windows.Forms.Label hint;
@@ -18,14 +21,14 @@ class SettingsWindow : DarkWindow
 
     public event Action? QuitPressed, IntroPressed, UpdatePressed;
 
-    public SettingsWindow(List<(Hotkey Hotkey, string What)> hotkeys, Settings settings, FilterUpdater filter, Updater updater, string fontPath) : base(fontPath)
+    public SettingsWindow(List<(Hotkey Hotkey, string What)> hotkeys, Settings settings, FilterUpdater filter, Updater updater, TradeBrowser browser, string fontPath) : base(fontPath)
     {
         this.filter = filter;
         this.updater = updater;
         SuspendLayout();
         // Room for hotkeys after the first.
         int more = 44 * (hotkeys.Count - 1);
-        ClientSize = new Size(440, 584 + more);
+        ClientSize = new Size(440, 584 + more + Travel);
         AddTitle("PoETool", 24, 18, 392);
         AddText("Hold Alt over an item in Path of Exile 2 to see how rare each modifier is. Keeps running when you close this window.", 24, 60, 392, 44, Soft);
         AddLine(24, 114, 392);
@@ -56,6 +59,31 @@ class SettingsWindow : DarkWindow
         AddText("Requires reload: type /reloaditemfilter in the game's chat.", 24, 354 + more, 392, 22, Dim);
         AddLine(24, 388 + more, 392);
 
+        var travel = AddCheck("One-click \"Go to hideout\" on offers", 24, 400 + more, 392, settings.TravelByClick);
+        var about = AddText("", 24, 429 + more, 392, 60, Dim);
+        var signIn = AddButton("Sign in", 24, 492 + more, 122, 34);
+        var signOut = AddButton("Sign out", 159, 492 + more, 122, 34);
+        void ShowTravel(string? text = null)
+        {
+            (signIn.Enabled, signOut.Enabled) = (travel.Checked, TradeBrowser.HasLogin);
+            about.Text = text ?? "Uses your trade site login in PoETool's own browser window. The login stays on this PC and PoETool never reads it. GGG does not officially offer this to tools, so use it at your own risk.";
+        }
+        travel.CheckedChanged += (_, _) => { settings.TravelByClick = travel.Checked; settings.Save(); ShowTravel(); };
+        signIn.Click += async (_, _) =>
+        {
+            var problem = await browser.SignIn();
+            if (!IsDisposed) ShowTravel(problem ?? "Sign in on Path of Exile's own page, then close that window.");
+        };
+        signOut.Click += async (_, _) =>
+        {
+            signOut.Enabled = signIn.Enabled = false;
+            bool gone = await browser.SignOut();
+            if (!IsDisposed) ShowTravel(gone ? "Signed out. The login is deleted from this PC." : "Some files are still in use. Quit PoETool, start it again and sign out once more.");
+        };
+        ShowTravel();
+        more += Travel;
+        AddLine(24, 388 + more, 392);
+
         var startup = AddCheck("Start with Windows", 24, 400 + more, 392, Startup.IsOn);
         startup.CheckedChanged += (_, _) => Startup.Set(startup.Checked);
         var keep = AddCheck("Keep screenshots of the last 20 reads, for fixing misreads", 24, 428 + more, 392, settings.KeepReads);
@@ -78,6 +106,16 @@ class SettingsWindow : DarkWindow
         Listen(null);
         ShowFilter();
         ShowUpdate();
+    }
+
+    /// On a small or much enlarged screen it scrolls.
+    protected override void OnLoad(EventArgs e)
+    {
+        base.OnLoad(e);
+        var screen = Screen.FromControl(this).WorkingArea;
+        if (Height <= screen.Height) return;
+        AutoScroll = true;
+        Bounds = new(Left, screen.Top, Width + SystemInformation.VerticalScrollBarWidth, screen.Height);
     }
 
     public void ShowUpdate()

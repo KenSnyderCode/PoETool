@@ -16,6 +16,8 @@ class Listing
     public required string Currency;
     public Money Price => new(Amount, Currency);
     public required string Seller;
+    /// The site's id for it.
+    public string Id = "";
     public required DateTimeOffset Since;
     public required TradeItem Item;
     /// The address of the item's own picture.
@@ -27,6 +29,8 @@ class Listing
     public Dictionary<string, double> Worked = [];
     /// Room for more modifiers: before, after.
     public (int Prefix, int Suffix)? Empty;
+    /// Desecrated modifiers that are still hidden: before, after.
+    public (int Prefix, int Suffix) Unrevealed;
     /// How many modifiers it has, if known.
     public int? Rolled;
 
@@ -35,6 +39,7 @@ class Listing
     {
         if (TradePreset.Own.TryGetValue(f.Ids[0], out var name)) return Worked.TryGetValue(name, out var known) ? known : null;
         if (f.Kind == "count") return Rolled;
+        if (f.Kind == "unrevealed") return (f.Ids[0].Contains("suffix") ? 0 : Unrevealed.Prefix) + (f.Ids[0].Contains("prefix") ? 0 : Unrevealed.Suffix);
         if (f.Kind == "empty") return Empty is not { } e ? null : f.Ids[0].Contains("prefix") ? e.Prefix : f.Ids[0].Contains("suffix") ? e.Suffix : e.Prefix + e.Suffix;
         double? Sum(Dictionary<string, double> counts)
         {
@@ -77,6 +82,16 @@ class TradeSite : IDisposable
     /// The search on the site itself, for the browser. With an id it is one that was made already.
     public static string Page(string league, JsonObject request, string? id) =>
         $"{Home}/trade2/search/poe2/{Uri.EscapeDataString(league)}" + (id is null ? "?q=" + Uri.EscapeDataString(request.ToJsonString()) : "/" + id);
+
+    /// The same search with one seller's items only, all of them, so the offer is at the top with the site's own buttons:
+    /// travelling to a hideout takes the player's login, which only the browser has.
+    public static string SellerPage(string league, JsonObject request, string seller)
+    {
+        var filters = request["query"]!["filters"]!["trade_filters"]!["filters"]!.AsObject();
+        filters.Remove("collapse");
+        filters["account"] = new JsonObject { ["input"] = seller };
+        return Page(league, request, null);
+    }
 
     /// `waiting` gets the seconds left while the site's limits make it wait, and 0 when it goes on. `soFar` gets
     /// the cheapest offers while the rest is still on its way.
@@ -210,10 +225,10 @@ class TradeSite : IDisposable
 
         return new()
         {
-            Card = card, Amount = price["amount"]?.GetValue<double>() ?? 0, Currency = price["currency"]?.GetValue<string>() ?? "",
+            Id = answer["id"]?.GetValue<string>() ?? "", Card = card, Amount = price["amount"]?.GetValue<double>() ?? 0, Currency = price["currency"]?.GetValue<string>() ?? "",
             Seller = offer["account"]?["name"]?.GetValue<string>() ?? "",
             Since = DateTimeOffset.TryParse(offer["indexed"]?.GetValue<string>(), CultureInfo.InvariantCulture, out var since) ? since : DateTimeOffset.UtcNow,
-            Icon = item["icon"]?.GetValue<string>(), Item = read, Worked = worked, Empty = Room(tiers, read, like), Rolled = tiers?.Count,
+            Icon = item["icon"]?.GetValue<string>(), Item = read, Worked = worked, Empty = Room(tiers, read, like), Unrevealed = Hidden(item), Rolled = tiers?.Count,
         };
     }
 
@@ -225,6 +240,13 @@ class TradeSite : IDisposable
             ?? Parts.Where(p => p.Kind is not ("enchant" or "rune" or "implicit")).SelectMany(p => item[p.Part]?.AsArray() ?? []).Where(m => m is JsonObject)
                 .SelectMany(m => m!["mods"]?.AsArray() ?? []).DistinctBy(m => (m?["name"]?.GetValue<string>(), m?["tier"]?.GetValue<string>())).Select(m => m?["tier"]?.GetValue<string>()).ToList();
         return tiers.Count == 0 || tiers.Any(string.IsNullOrEmpty) ? null : tiers.OfType<string>().ToList();
+    }
+
+    private static (int, int) Hidden(JsonObject item)
+    {
+        var sides = (item["veiledMods"] as JsonArray ?? []).Select(m => (m is JsonValue ? m : m?["description"])?.GetValue<string>() ?? "").ToList();
+        int before = sides.Count(s => s.StartsWith("Prefix"));
+        return (before, sides.Count - before);
     }
 
     private static (int, int)? Room(List<string>? tiers, TradeItem read, TradeItem like)

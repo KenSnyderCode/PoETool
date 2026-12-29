@@ -57,6 +57,12 @@ partial class TradeItem
     public Dictionary<string, string> Properties = [];
     /// What a waystone adds to its map, by our ids for it, such as "item.map_iir".
     public Dictionary<string, double> MapBonuses = [];
+    /// The lines of its tooltip below the item level, by their parts.
+    public List<List<string>> Shows = [];
+    /// And its other lines, such as the flavour text.
+    public List<string> Rest = [];
+    /// Desecrated modifiers that still have to be revealed at the Well of Souls.
+    public int UnrevealedPrefixes, UnrevealedSuffixes;
     /// Modifiers the trade data does not know.
     public List<string> Unknown = [];
 
@@ -137,12 +143,37 @@ partial class TradeItem
 
         foreach (var section in sections.Skip(1))
         {
+            item.ReadShown(section);
             if (section.Any(l => l.StartsWith('{') && l.EndsWith('}'))) item.ReadMods(section, data);
             else if (section.FirstOrDefault(l => l.EndsWith(" (enchant)") || l.EndsWith(" (rune)") || l.StartsWith("Grants Skill: ")) is { } line)
                 item.ReadLines(new(line.EndsWith(" (enchant)") ? "enchant" : line.EndsWith(" (rune)") ? "rune" : "skill"), section, data);
             else foreach (var property in section) item.ReadProperty(property);
         }
         return item;
+    }
+
+    [GeneratedRegex(@" \((augmented|unmet|rune|enchant|implicit|fractured|desecrated|crafted|lightning|fire|cold|chaos)\)")] private static partial Regex Notes();
+
+    /// Keeps what the tooltip shows of this part of the text: no headings, no explanations in brackets.
+    private void ReadShown(List<string> section)
+    {
+        bool mods = section.Any(l => l.StartsWith('{') || l.EndsWith(" (rune)") || l.EndsWith(" (enchant)"));
+        if (!mods && !section[0].StartsWith("Requires: ") && !section[0].StartsWith("Quality") && !section.All(l => l.Contains(": ")))
+        {
+            Rest.AddRange(section);
+            return;
+        }
+        if (section[0].StartsWith("Item Level: ") || section[0].StartsWith("Sockets: ")) return;
+        var lines = new List<string>();
+        bool reminder = false;
+        foreach (var line in section)
+        {
+            if (line.TrimStart().StartsWith('(')) reminder = true;
+            if (!reminder && line != "" && !line.StartsWith('{')) lines.Add(Notes().Replace(line, ""));
+            if (line.TrimEnd().EndsWith(')')) reminder = false;
+        }
+        // The implicits, and what else has a heading, are parts of their own in the text already.
+        if (lines.Count > 0) Shows.Add(lines);
     }
 
     private static readonly HashSet<string> UniquesOnly = ["Charm", "Flask", "Relic"];
@@ -256,6 +287,8 @@ partial class TradeItem
                 if (texts[start].TrimEnd().EndsWith(')')) reminder = false;
                 continue;
             }
+            if (texts[start] == "Desecrated Prefix") { UnrevealedPrefixes++; continue; }
+            if (texts[start] == "Desecrated Suffix") { UnrevealedSuffixes++; continue; }
             // Some modifiers take more than one line.
             int end = start;
             StatLine? found = null;

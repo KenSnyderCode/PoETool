@@ -22,6 +22,7 @@ record TooltipSpot(Rectangle Area, Dictionary<object, RectangleF> Lines)
     {
         float scale = Scale(picture.Height);
         var wanted = item.Mods.SelectMany(m => m.Lines).Select(l => (Key: (object)l, Text: l.Line)).Concat(item.Properties.Select(p => (Key: (object)p.Key, Text: p.Value))).ToList();
+        var places = Places(item, wanted);
         foreach (var (size, cleanup) in new[] { (1f, Cleanup.Normal), (1.5f, Cleanup.Soft) })
         {
             var look = TooltipReader.FirstLook(picture, size, cleanup);
@@ -36,12 +37,92 @@ record TooltipSpot(Rectangle Area, Dictionary<object, RectangleF> Lines)
                 double words = new[] { item.Name, item.Base }.Concat(wanted.Select(w => w.Text)).Sum(t => around.Select(r => Likeness(r, t)).DefaultIfEmpty().Max() is >= Alike and var s ? s : 0);
                 return (Anchor: a, Score: words - 0.0001 * Math.Abs(a.MiddleX - mouse.X) / scale);
             }).OrderByDescending(a => a.Score).FirstOrDefault();
-            if (best.Anchor is not null && best.Score >= 0.8) return Around(picture, item, best.Anchor, look, wanted, scale, log);
+            var hidden = Hidden(look, item, places, scale);
+            if (hidden is not null && anchors.Any(a => Math.Abs(a.MiddleX - hidden.MiddleX) < 40 * scale && Math.Abs(a.MiddleY - hidden.MiddleY) < 250 * scale)) hidden = null;
+            var anchor = hidden ?? (best.Score >= 0.8 ? best.Anchor : null);
+            if (anchor is not null) return Around(picture, item, anchor, look, wanted, places, scale, log);
         }
         return null;
     }
 
-    private static TooltipSpot Around(Bitmap picture, TradeItem item, Row anchor, List<Row> look, List<(object Key, string Text)> wanted, float scale, Action<string>? log)
+    // ---- Where each line has to be. The game's own numbers (F1) and other windows can lie over a tooltip, and then
+    // what is still readable tells where the rest is.
+
+    /// Between two lines of one part of the tooltip, and between the last and the first of two parts.
+    private const float Step = 29.4f, Part = 41.7f;
+
+    /// One line of the tooltip and how far it is below the line with the item level.
+    private record Place(string Text, float Below, object? Key);
+
+    private static List<Place> Places(TradeItem item, List<(object Key, string Text)> wanted)
+    {
+        var places = new List<Place>();
+        var left = wanted.ToList();
+        float y = 0;
+        bool first = true;
+        foreach (var part in item.Shows)
+        {
+            for (int i = 0; i < part.Count; i++)
+            {
+                y += i > 0 || first ? Step : Part;
+                first = false;
+                // A modifier of two lines is one key, at the first of them.
+                int at = left.FindIndex(w => w.Text.Split('\n')[0].Replace(" (augmented)", "") == part[i]);
+                places.Add(new(part[i], y, at < 0 ? null : left[at].Key));
+                if (at >= 0) left.RemoveAt(at);
+            }
+        }
+        return places;
+    }
+
+    private static bool Reads(string text, string line) => text.Count(char.IsLetter) >= (Letters(text) == Letters(line) ? 5 : 8) && Likeness(text, line) >= 0.9 && (Digits(text) == Digits(line) || Same(Digits(text), Digits(line)) >= 0.6);
+
+    /// The item level line of a tooltip where that line itself can't be read: three or more others agree on where it is.
+    private static Row? Hidden(List<Row> look, TradeItem item, List<Place> places, float scale)
+    {
+        var all = places.Append(new(item.WrittenBase, -49, null));
+        if (item.Rarity is "Rare" or "Unique" && !item.Unidentified) all = all.Append(new(item.Name, -80, null));
+        var votes = (from r in look from p in all where Reads(r.Text, p.Text) select (Row: r, Place: p, Y: r.MiddleY - p.Below * scale)).ToList();
+        var best = votes.Select(v => votes.Where(o => Math.Abs(o.Y - v.Y) < 14 * scale && Math.Abs(o.Row.MiddleX - v.Row.MiddleX) < 14 * scale).DistinctBy(o => o.Place).ToList()).MaxBy(g => g.Count);
+        // The two lines of a name are enough when they are as far apart as on a tooltip; on the ground they are further.
+        bool named = best is { Count: 2 } && best.All(b => b.Place.Below is -80 or -49) && Math.Abs(Math.Abs(best[0].Row.MiddleY - best[1].Row.MiddleY) - 31 * scale) < 3 * scale;
+        if (best is null || best.Count < 3 && !named) return null;
+        float x = Middle(best.Select(b => b.Row.MiddleX)), y = Middle(best.Select(b => b.Y));
+        return new Row([new Word("", new(x - 100 * scale, y - 10 * scale, 200 * scale, 20 * scale))]);
+    }
+
+    private static float Middle(IEnumerable<float> numbers) => numbers.Order().ToList() is var all ? all[all.Count / 2] : 0;
+
+    /// Checks the lines that were read against the order of the tooltip, and adds those that could not be read.
+    private static void Complete(Dictionary<object, RectangleF> lines, HashSet<object> sure, List<Place> places, float centre, float scale, ref float last, Action<string>? log)
+    {
+        float Y(Place p) => lines[p.Key!].Top + lines[p.Key!].Height / 2;
+        var known = places.Where(p => p.Key is not null && sure.Contains(p.Key)).ToList();
+        // Those that agree with most others; a sure one elsewhere is some other text with the same words.
+        if (known.Count == 0) return;
+        float perLetter = Middle(known.Select(p => lines[p.Key!].Width / p.Text.Length));
+        float? Expected(Place p)
+        {
+            var (above, below) = (known.LastOrDefault(k => k.Below < p.Below), known.FirstOrDefault(k => k.Below > p.Below));
+            if (above is not null && below is not null)
+            {
+                float real = Y(below) - Y(above), planned = (below.Below - above.Below) * scale;
+                // Something between them that is not in the plan, such as a line the game broke in two.
+                return Math.Abs(real - planned) > 10 * scale ? null : Y(above) + (p.Below - above.Below) / (below.Below - above.Below) * real;
+            }
+            return above is not null ? Y(above) + (p.Below - above.Below) * scale : Y(below!) - (below!.Below - p.Below) * scale;
+        }
+        foreach (var p in places.Where(p => p.Key is not null && !sure.Contains(p.Key)))
+        {
+            if (Expected(p) is not { } y || lines.ContainsKey(p.Key!) && Math.Abs(Y(p) - y) < 12 * scale) continue;
+            float half = p.Text.Length * perLetter / 2, high = 22 * scale;
+            log?.Invoke($"  hidden y {y:0} {p.Text}");
+            lines[p.Key!] = new(centre - half, y - high / 2, 2 * half, high);
+        }
+        if (places[^1] is var end && (end.Key is null || !sure.Contains(end.Key)) && Expected(end) is { } bottom) last = Math.Max(last, bottom);
+    }
+
+    private static TooltipSpot Around(Bitmap picture, TradeItem item, Row anchor, List<Row> look, List<(object Key, string Text)> wanted, List<Place> places, float scale, Action<string>? log)
     {
         float centre = anchor.MiddleX;
         var area = Rectangle.Round(RectangleF.FromLTRB(centre - 720 * scale, anchor.MiddleY - 130 * scale, centre + 720 * scale, anchor.MiddleY + 900 * scale));
@@ -59,7 +140,17 @@ record TooltipSpot(Rectangle Area, Dictionary<object, RectangleF> Lines)
         var names = reads.SelectMany(r => r).Where(r => r.MiddleY < anchor.MiddleY - 20 * scale && r.MiddleY > anchor.MiddleY - 105 * scale
             && (Likeness(r.Text, item.Name) >= Alike || Likeness(r.Text, item.Base) >= Alike || r.Text.Contains(item.Base, StringComparison.OrdinalIgnoreCase))).ToList();
         float firstLine = names.Select(r => r.MiddleY).DefaultIfEmpty(anchor.MiddleY - (item.Rarity is "Rare" or "Unique" && !item.Unidentified ? 80 : 49) * scale).Min();
+        // Only the second of the two could be read.
+        if (item.Rarity is "Rare" or "Unique" && !item.Unidentified && anchor.MiddleY - firstLine < 62 * scale) firstLine = anchor.MiddleY - 80 * scale;
         var frame = Frame(picture, centre, firstLine, scale);
+        // The longest line sets the width. When it can't be read, the frame knows, or how long it is next to the others.
+        var longest = wanted.Where(w => w.Key is StatLine).SelectMany(w => w.Text.Split('\n')).MaxBy(t => t.Length);
+        var letters = reads.SelectMany(r => r).Where(Near).SelectMany(r => places.Where(p => Reads(r.Text, p.Text) && Likeness(r.Text, p.Text) > 0.95).Select(p => r.Box.Width / p.Text.Length)).ToList();
+        if (longest is not null && letters.Count > 0 && !reads.SelectMany(r => r).Any(r => Near(r) && Likeness(r.Text, longest) >= 0.7))
+        {
+            float likely = longest.Length * Middle(letters);
+            if (likely > widest * 1.05f) widest = frame is { } f1 && Math.Abs(2 * f1.Half - Sides * scale - likely) < 0.15f * likely ? 2 * (f1.Half + 4 * scale) - Sides * scale : likely;
+        }
         float guess = widest > 0 ? (widest + Sides * scale) / 2 : 0;
         // The frame is rounded at its ends, so the straight line stops short. It is for items without modifiers to go by.
         float half = guess > 0 ? guess : frame is { } f ? f.Half + 14 * scale : 230 * scale;
@@ -89,7 +180,9 @@ record TooltipSpot(Rectangle Area, Dictionary<object, RectangleF> Lines)
         int count = 0;
         foreach (var row in rows)
         {
-            if (row.Y - last > Gap * scale) break;
+            // Lines in between may be covered by something, as long as one of this item's comes after them.
+            if (row.Y - last > Gap * scale && !rows.Skip(count).Any(r => r.Y - last < 330 * scale && Math.Abs(r.Box.Left + r.Box.Width / 2 - centre) < 12 * scale
+                && Covered(r, wanted.Select(w => w.Text).Concat(item.Rest).Where(t => !rows.Take(count).Any(b => Has(b, t)))))) break;
             count++;
             bool centred = Math.Abs(row.Box.Left + row.Box.Width / 2 - centre) < 9 * scale;
             var texts = Texts(rows, count - 1, 1).ToList();
@@ -105,6 +198,7 @@ record TooltipSpot(Rectangle Area, Dictionary<object, RectangleF> Lines)
                     orderby Math.Round(score, 2) descending, n, w.Order, start
                     select (w.Key, w.Text, start, n, score);
         var lines = new Dictionary<object, RectangleF>(ReferenceOrText.Instance);
+        var sure = new HashSet<object>(ReferenceOrText.Instance);
         var taken = new HashSet<int>();
         foreach (var (key, text, start, n, score) in pairs.ToList())
         {
@@ -112,8 +206,10 @@ record TooltipSpot(Rectangle Area, Dictionary<object, RectangleF> Lines)
             if (lines.ContainsKey(key) || these.Any(taken.Contains)) continue;
             taken.UnionWith(these);
             lines[key] = these.Select(i => rows[i].Box).Aggregate(RectangleF.Union);
+            if (score > 1.04) sure.Add(key);
             log?.Invoke($"  {score:0.00} y {rows[start].Y:0} x{n} {text.Replace('\n', '/')}");
         }
+        Complete(lines, sure, places, centre, scale, ref last, log);
         foreach (var w in wanted.Where(w => !lines.ContainsKey(w.Key))) log?.Invoke($"  NOT FOUND {w.Text}");
 
         var found = Rectangle.Round(RectangleF.FromLTRB(left, top, right, last + Under * scale));
@@ -121,6 +217,9 @@ record TooltipSpot(Rectangle Area, Dictionary<object, RectangleF> Lines)
         log?.Invoke($"area {found}");
         return new(found, lines);
     }
+
+    private static bool Has((float Y, RectangleF Box, Dictionary<int, List<Word>> Texts) row, string text) => Texts([row], 0, 1).Any(t => Reads(t, text));
+    private static bool Covered((float Y, RectangleF Box, Dictionary<int, List<Word>> Texts) row, IEnumerable<string> open) => open.Any(t => Has(row, t));
 
     private static IEnumerable<string> Texts(List<(float Y, RectangleF Box, Dictionary<int, List<Word>> Texts)> rows, int start, int count) =>
         rows[start].Texts.Keys.Where(read => Enumerable.Range(start, count).All(i => rows[i].Texts.ContainsKey(read)))

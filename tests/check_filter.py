@@ -70,6 +70,20 @@ while i < len(new):
         new[i:end + 1] = [head, *like, ""] if "->splinter " in head and head not in new[:i] else []
         continue
     i += 1
+# Lineage gems worth an exalted or less: hidden by a block of their own, in the filters that hide such currency.
+prices = json.loads((pathlib.Path(__file__).parent.parent / "data" / "prices.json").read_text(encoding="utf-8"))
+gems, strict = [], any(re.match(r"Hide\b.*\$type->currency \$tier->e\b", l) for l in old)
+if any("$type->gems->lineage $tier->cheap" in l for l in new):
+    i = next(i for i, l in enumerate(new) if "$type->gems->lineage $tier->cheap" in l)
+    gems = names(new[i + 2])
+    if not new[i].startswith("Hide") or new[i + 3].strip() or not set(gems) <= known:
+        problems.append("bad block for cheap gems")
+    del new[i:i + 4]
+lineage = {n: t for i, l in enumerate(old) if (m := re.match(r"Show\b.*\$type->gems->lineage \$tier->(\w+)", l)) for t in [m[1]] for n in names(old[i + 2])}
+due = {n for n, t in lineage.items() if strict and n in prices["items"] and prices["items"][n][0] <= 1 and prices["items"][n][1] >= (3 if t == "c" else 20)}
+if set(gems) != due:
+    problems.append(f"cheap gems hidden: {sorted(gems)}, should be {sorted(due)}")
+print("Lineage gems hidden:", sorted(gems), "of", len(lineage))
 print(stacks, "blocks for stacks,", len(whole), "lines")
 if len(old) != len(new):
     sys.exit(f"WRONG: {len(old)} lines became {len(new)}")
@@ -100,7 +114,7 @@ def blocks(lines):
 
 before, after, real = blocks(old), blocks(new), blocks(whole)
 count = lambda bs: {(t, n) for _, t, _, c in bs for l in c if l.startswith("BaseType ==") for n in names(l)}
-if count(before) != count(after):
+if count(before) - {("gems->lineage", g) for g in gems} != count(after):
     problems.append(f"items lost or new: {sorted(count(before) ^ count(after))[:10]}")
 
 

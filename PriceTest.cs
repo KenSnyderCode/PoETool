@@ -35,7 +35,7 @@ static class PriceTest
 
             // PoETool --panel item.item answers folder steps...: the price check over the picture of the same name, after each step.
             // Answers is a folder with search.json and fetch.json in place of the trade site. Steps: search, tab, open,
-            // click:x,y  wheel:x,y,n  point:x,y (in the panel, at 1440 pixels).
+            // click:x,y  wheel:x,y,n  point:x,y  type:150| (in the panel, at 1440 pixels).
             case ["--panel", var item, var answers, var results, .. var steps]:
                 // The view expects to run on the interface thread, one thing at a time.
                 Panel(Data(), item, answers, Directory.CreateDirectory(results).FullName, steps, font).GetAwaiter().GetResult();
@@ -45,6 +45,16 @@ static class PriceTest
             case ["--live", var item, var answers, var report]:
                 Application.EnableVisualStyles();
                 File.WriteAllLines(report, Live(Data(), item, answers, font));
+                return 0;
+
+            // PoETool --travel folder out.txt: the click to a hideout on pages of our own; nothing goes to the internet.
+            case ["--travel", var kept, var travels]:
+                Application.EnableVisualStyles();
+                var said = new List<string>();
+                var all = Travels(Path.GetFullPath(kept), said);
+                while (!all.IsCompleted) { Application.DoEvents(); Thread.Sleep(5); }
+                if (all.Exception is { } wrong) said.Add("WRONG  " + wrong);
+                File.WriteAllLines(travels, said);
                 return 0;
 
             // PoETool --limits out.txt: whether it keeps to the limits of the trade site.
@@ -101,19 +111,66 @@ static class PriceTest
         if (steps.Contains("live")) { await view.Follow(new Economy(data)); Save("live"); }
         foreach (var step in steps)
         {
-            var at = step.Contains(':') ? step[(step.IndexOf(':') + 1)..].Split(',').Select(int.Parse).ToArray() : [];
+            var at = step.Contains(':') && !step.StartsWith("type:") ? step[(step.IndexOf(':') + 1)..].Split(',').Select(int.Parse).ToArray() : [];
             Point Spot() => new((int)(at[0] * scale), (int)(at[1] * scale));
             switch (step.Split(':')[0])
             {
                 case "busy": var going = view.Search(); Save("busy"); await going; break;
                 case "search": await view.Search(); await view.Pictures; break;
                 case "click": view.Click(Spot()); await Task.Delay(700); break;
+                // A | is the Enter key.
+                case "type": foreach (var c in step[5..]) if (c == '|') view.FinishTyping(); else view.Type(c); break;
                 case "point": view.Move(Spot()); break;
                 case "wheel": view.Wheel(Spot(), at[2]); break;
                 default: continue;
             }
             Save(step.Split(':')[0]);
         }
+    }
+
+    private static async Task Travels(string folder, List<string> said)
+    {
+        const string Page = "https://www.pathofexile.com/trade2/search/poe2/Test?q=%7B%7D";
+        var asked = new List<string>();
+        string html = "";
+        int answer = 200;
+        using var browser = new TradeBrowser(folder)
+        {
+            StaysAway = true,
+            Pretend = (core, e) =>
+            {
+                asked.Add($"{e.Request.Method} {e.Request.Uri}");
+                bool post = e.Request.Method == "POST";
+                var body = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(post ? answer == 200 ? "{}" : "{\"error\":{\"message\":\"Not now\"}}" : html));
+                e.Response = core.Environment.CreateWebResourceResponse(body, post ? answer : 200, "-", "Content-Type: " + (post ? "application/json" : "text/html"));
+            },
+        };
+        // Rows that come a moment after the page, as on the site, each with a button that asks for its own offer.
+        static string Rows(string button, params string[] ids) => "<body><script>setTimeout(()=>{document.body.innerHTML=" + System.Text.Json.JsonSerializer.Serialize(
+            string.Concat(ids.Select(i => $"<div class='row' data-id='{i}'><button onclick=\"document.cookie='seen=1;max-age=9999';fetch('/api/trade2/whisper',{{method:'POST',body:'{i}'}})\"> {button} </button></div>"))) + "},600)</script>";
+        async Task Try(string what, string page, int status, int presses, bool shows)
+        {
+            (html, answer) = (page, status);
+            asked.Clear();
+            var front = Native.FrontWindow;
+            var clock = Stopwatch.StartNew();
+            var problem = await browser.Travel(Page, "b2");
+            int posts = asked.Count(a => a.StartsWith("POST"));
+            bool good = problem is null && posts == presses && browser.IsShown == shows && Native.FrontWindow == front;
+            said.Add($"{(good ? "ok     " : "WRONG  ")}{what}: {posts} presses, page {(browser.IsShown ? "shown" : "away")}, {clock.ElapsedMilliseconds} ms {browser.Reason} {problem}");
+            if (browser.IsShown) browser.Close();
+        }
+        await Try("the right one of three", Rows("Travel to Hideout", "a1", "b2", "c3"), 200, 1, false);
+        await Try("a second time", Rows("Travel to Hideout", "a1", "b2", "c3"), 200, 1, false);
+        await Try("the site says no", Rows("Travel to Hideout", "b2"), 403, 1, true);
+        await Try("sold in the meantime", Rows("Travel to Hideout", "a1", "c3"), 200, 0, true);
+        await Try("signed out", Rows("Whisper", "b2"), 200, 0, true);
+        await Try("far down the list", Rows("Travel to Hideout", "a1") + "<script>addEventListener('scroll',()=>{if(!window.more){window.more=1;document.body.insertAdjacentHTML('beforeend',\"<div data-id='b2'><button onclick=\\\"fetch('/api/trade2/whisper',{method:'POST'})\\\">Travel to Hideout</button></div>\")}});setTimeout(()=>document.body.style.height='3000px',300)</script>", 200, 1, false);
+        await Try("after that", Rows("Travel to Hideout", "b2"), 200, 1, false);
+        said.Add((Directory.Exists(folder) ? "ok     " : "WRONG  ") + "it keeps its login");
+        said.Add((await browser.SignOut() ? "ok     " : "WRONG  ") + "signing out deletes it");
+        await Try("after signing out", Rows("Travel to Hideout", "b2"), 200, 1, false);
+        await browser.SignOut();
     }
 
     private static List<string> Live(TradeData data, string itemPath, string answers, string font)

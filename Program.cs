@@ -110,7 +110,7 @@ static class Program
             var hotkeys = new List<(Hotkey, string)> { (Hotkey.ForCraft(settings), App.CraftLabel), (Hotkey.ForPrices(settings), App.PriceLabel) };
             var updater = new Updater();
             try { updater.Check().GetAwaiter().GetResult(); } catch (HttpRequestException) { }
-            using var window = new SettingsWindow(hotkeys, settings, filters, updater, font) { Hidden = true };
+            using var window = new SettingsWindow(hotkeys, settings, filters, updater, new TradeBrowser(), font) { Hidden = true };
             Photograph(window, shot);
             return 0;
         }
@@ -202,6 +202,7 @@ class App : ApplicationContext
     private readonly Settings settings = Settings.Load();
     private readonly Hotkey hotkey, priceKeys;
     private readonly PriceCheck prices;
+    private readonly TradeBrowser browser = new();
     /// Every hotkey and what it does, for the settings window.
     private readonly List<(Hotkey Hotkey, string What)> hotkeys = [];
     private readonly Updater updater = new();
@@ -243,7 +244,7 @@ class App : ApplicationContext
         priceKeys = Hotkey.ForPrices(settings);
         priceKeys.Pressed += CheckPrice;
         hotkeys.Add((priceKeys, PriceLabel));
-        prices = new PriceCheck(AppContext.BaseDirectory, font);
+        prices = new PriceCheck(AppContext.BaseDirectory, font, settings, browser, Say);
         timer.Tick += (_, _) => Tick();
         timer.Start();
         hourly.Tick += (_, _) => { UpdateFilter(); CheckForUpdate(); };
@@ -261,7 +262,7 @@ class App : ApplicationContext
     {
         if (window is null)
         {
-            window = new SettingsWindow(hotkeys, settings, filter, updater, font);
+            window = new SettingsWindow(hotkeys, settings, filter, updater, browser, font);
             window.QuitPressed += ExitThread;
             window.IntroPressed += ShowIntro;
             window.UpdatePressed += InstallUpdate;
@@ -442,6 +443,7 @@ class App : ApplicationContext
         hourly.Stop();
         foreach (var (keys, _) in hotkeys) keys.Dispose();
         prices.Dispose();
+        browser.Dispose();
         tray.Visible = false;
         base.ExitThreadCore();
     }

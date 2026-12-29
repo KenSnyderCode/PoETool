@@ -48,6 +48,9 @@ partial class PriceView : PanelView
     /// Mostly one place each. Two when a modifier is on the item twice with others in between: the site only knows their sum.
     private readonly Dictionary<TradeFilter, List<(float Top, float Bottom, bool Joined)>> placed = [];
 
+    /// Whether an offer's button goes to the hideout by itself, or to the offer in the browser.
+    public bool Travels { get; init; }
+
     /// The pictures of the items and currencies, which come after the results.
     public Task Pictures { get; private set; } = Task.CompletedTask;
 
@@ -257,7 +260,7 @@ partial class PriceView : PanelView
         var lines = spot.Lines.Select(l => (l.Key, Top: (l.Value.Top - spot.Area.Y) / Scale, Bottom: (l.Value.Bottom - spot.Area.Y) / Scale)).OrderBy(l => l.Top).ToList();
         foreach (var f in tab.Filters.OrderBy(f => !f.Hidden ? 0 : f.Extra ? 1 : 2).ThenByDescending(f => f.On))
         {
-            var keys = PropertyOf.TryGetValue(f.Ids[0], out var name) ? [name] : f.Kind is "property" or "empty" or "not" ? [] : f.Sources.Select(s => (object)s.Line).ToList();
+            var keys = PropertyOf.TryGetValue(f.Ids[0], out var name) ? [name] : f.Kind is "property" or "empty" or "unrevealed" or "not" ? [] : f.Sources.Select(s => (object)s.Line).ToList();
             if (keys.Count == 0 || (f.Kind == "pseudo" && keys.Count > 1)) continue;
             bool Is(object key) => keys.Any(k => k is string a ? key is string b && a == b : ReferenceEquals(k, key));
             var mine = lines.Where(l => Is(l.Key)).ToList();
@@ -308,6 +311,7 @@ partial class PriceView : PanelView
     {
         Prepare(g, Scale);
         Spots.Clear();
+        limits.Clear();
         // The strip is behind everything, so its height has to be known: the first round only measures.
         if (g.VisibleClipBounds.Width * Scale > 2)
             using (var back = new SolidBrush(Color.FromArgb(232, 0, 0, 0))) g.FillRectangle(back, 0, tooltipHeight, width, 5000);
@@ -318,7 +322,11 @@ partial class PriceView : PanelView
         {
             float edge = tooltipLeft + spot.Area.Width / Scale;
             Spots.Add(new(new(edge - 34, 0, 34, 34), () => Close()));
-            if (!IsChoosing) foreach (var (f, places) in placed) foreach (var p in places) DrawOnItem(g, f, p.Top, p.Bottom, p.Joined, places.Count == 1 && p.Joined, tooltipLeft, edge);
+            if (!IsChoosing) foreach (var (f, places) in placed)
+            {
+                if (IsTogether(f)) { if (f == f.Together![0]) DrawTogether(g, f.Together, tooltipLeft, edge); }
+                else foreach (var p in places) DrawOnItem(g, f, p.Top, p.Bottom, p.Joined, tooltipLeft, edge);
+            }
         }
         else
         {
@@ -341,6 +349,8 @@ partial class PriceView : PanelView
             y += 25;
         }
 
+        Spots.AddRange(limits);
+
         y = Rule(g, y);
         y = DrawTabs(g, y);
         y = DrawTerms(g, y + 7);
@@ -350,29 +360,54 @@ partial class PriceView : PanelView
         return DrawEnd(g, y, OpenSite);
     }
 
-    private void DrawOnItem(Graphics g, TradeFilter f, float top, float bottom, bool joined, bool bracket, float left, float right)
+    private void DrawOnItem(Graphics g, TradeFilter f, float top, float bottom, bool joined, float left, float right)
     {
         float middle = (top + bottom) / 2;
         var id = "f" + tab.Filters.IndexOf(f);
         if (Hover == id) Glow(g, left + TickIn - 14, top - 4, right - left - TickIn - ChipIn + 18, bottom - top + 8, 56);
         DrawTick(g, left + TickIn, middle, 17, f.On);
-        if (bracket)
-        {
-            using var pen = new Pen(f.On ? LineBright : Tick, 2);
-            float x = left + TickIn + 19;
-            g.DrawLines(pen, (PointF[])[new(x + 8, top + 2), new(x, top + 2), new(x, bottom - 2), new(x + 8, bottom - 2)]);
-        }
         DrawChip(g, f, joined, right - ChipIn, middle);
         Spots.Add(Own(f, new(left + TickIn - 14, top - 4, right - left - TickIn - ChipIn + 18, bottom - top + 8), id));
         if (f.Either is null) return;
         float text = f.Sources.Select(s => spot!.Lines.TryGetValue(s.Line, out var box) ? (box.Left - spot.Area.X) / Scale + tooltipLeft : left).Min();
-        DrawFractured(g, f, left, left + TickIn + (bracket ? 30 : 18), text, middle);
+        DrawFractured(g, f, left, left + TickIn + 18, text, middle);
+    }
+
+    /// Whether the lines of its modifier are all there, one under the other.
+    private bool IsTogether(TradeFilter f)
+    {
+        if (f.Together is not { } all || !all.All(o => placed.TryGetValue(o, out var p) && p.Count == 1)) return false;
+        return all.Zip(all.Skip(1)).All(p => placed[p.Second][0].Top - placed[p.First][0].Bottom is > -8 and < 20);
+    }
+
+    /// One diamond for all lines of a modifier, each with its own limit.
+    private void DrawTogether(Graphics g, List<TradeFilter> all, float left, float right)
+    {
+        float top = placed[all[0]][0].Top, bottom = placed[all[^1]][0].Bottom;
+        var id = "f" + tab.Filters.IndexOf(all[0]);
+        bool on = all.All(f => f.On);
+        float from = left + TickIn - 14, wide = right - left - TickIn - ChipIn + 18;
+        if (Hover == id) Glow(g, from, top - 4, wide, bottom - top + 8, 56);
+        DrawTick(g, left + TickIn, (top + bottom) / 2, 17, on);
+        for (int i = 0; i < all.Count; i++)
+        {
+            var (f, at) = (all[i], placed[all[i]][0]);
+            DrawChip(g, f, false, right - ChipIn, (at.Top + at.Bottom) / 2);
+            float start = i == 0 ? top - 4 : (placed[all[i - 1]][0].Bottom + at.Top) / 2, end = i == all.Count - 1 ? bottom + 4 : (at.Bottom + placed[all[i + 1]][0].Top) / 2;
+            Spots.Add(new(new(from, start, wide, end - start), () => { foreach (var o in all) o.On = !on; Touch(); }, steps =>
+            {
+                if (!f.HasLimit) return;
+                f.Change(steps);
+                foreach (var o in all) o.On = true;
+                Touch();
+            }, Id: id));
+        }
     }
 
     private void DrawRow(Graphics g, TradeFilter f, float y)
     {
         var id = "f" + tab.Filters.IndexOf(f);
-        if (Hover == id) Glow(g, 0, y, width, RowHeight, 56);
+        if (Hover == id || Hover == "limit" + tab.Filters.IndexOf(f)) Glow(g, 0, y, width, RowHeight, 56);
         DrawTick(g, tooltipLeft + TickIn, y + RowHeight / 2, 17, f.On);
         // Long ones are made to fit between the diamond and the box.
         float size = 23, room = width - 2 * tooltipLeft - 2 * 112;
@@ -432,14 +467,75 @@ partial class PriceView : PanelView
                 (ink, border, back) = value.Value > f.Value != f.LowerIsBetter ? (Better, Rgb(0x4c8f4c), Rgb(0x0c1a0c)) : (Worse, Rgb(0x96503f), Rgb(0x1f0e0a));
             else (ink, border) = (Color.White, Rgb(0x8a8a8a));
         }
-        else if (!f.HasLimit) return;
+        else if (typing?.Filter == f) text = typing.Text;
+        else if (!f.HasLimit && !f.AnyValue) return;
+        else if (!f.HasLimit) text = "any";
         else text = f.Min is { } min ? f.Max is { } max ? min == max ? "= " + Number(min) : $"{Number(min)} to {Number(max)}" : (joined ? "Σ " : "≥ ") + Number(min) : "≤ " + Number(f.Max!.Value);
 
         float w = Math.Max(58, Width(g, text, 18) + 12), h = 25;
         var box = new RectangleF(right - w, middle - h / 2, w, h);
+        bool typed = Pointed is null && typing?.Filter == f;
+        var id = "limit" + tab.Filters.IndexOf(f);
+        if (typed) (ink, border, back) = (Color.White, Gold, Rgb(0x33270f));
+        else if (Hover == id && Pointed is null) (ink, border) = (Gold, LineBright);
         using (var brush = new SolidBrush(back)) g.FillRectangle(brush, box);
         using (var pen = new Pen(border)) g.DrawRectangle(pen, box);
-        Text(g, text, 18, ink, box.X + (w - Width(g, text, 18)) / 2, middle);
+        float x = box.X + (w - Width(g, text, 18)) / 2, end = x + Width(g, text, 18);
+        // All of it is replaced by the first key.
+        if (typed && typing!.Fresh && text != "") using (var chosen = new SolidBrush(Rgb(0x7a5a20))) g.FillRectangle(chosen, x - 2, box.Y + 4, end - x + 4, h - 8);
+        Text(g, text, 18, ink, x, middle);
+        if (typed) using (var caret = new Pen(Color.White, 1.5f)) g.DrawLine(caret, end + 2, box.Y + 5, end + 2, box.Bottom - 5);
+        if (Pointed is null) limits.Add(new(box, () => StartTyping(f), steps => { if (!f.HasLimit) return; f.Change(steps); TurnOn(f); Touch(); }, Id: id));
+    }
+
+    // ---- Typing a limit.
+
+    private class Entry(TradeFilter filter, string text)
+    {
+        public readonly TradeFilter Filter = filter;
+        public string Text = text;
+        /// Nothing has been typed yet.
+        public bool Fresh = true;
+    }
+    private Entry? typing;
+    /// The boxes with the limits, which lie over the lines they belong to.
+    private readonly List<Spot> limits = [];
+
+    public override bool IsTyping => typing is not null;
+
+    private void StartTyping(TradeFilter f)
+    {
+        string Shown(double v) => v.ToString("0.##", CultureInfo.InvariantCulture);
+        typing = new(f, f.Min is { } min ? f.Max is { } max && max != min ? $"{Shown(min)}-{Shown(max)}" : Shown(min) : f.Max is { } most ? Shown(most) : "");
+    }
+
+    public override void Type(char typed)
+    {
+        if (typing is null) return;
+        if (typed == '\b') typing.Text = typing.Fresh || typing.Text == "" ? "" : typing.Text[..^1];
+        else if (char.IsAsciiDigit(typed) || ".,-<>+".Contains(typed)) typing.Text = typing.Fresh ? typed.ToString() : typing.Text.Length < 12 ? typing.Text + typed : typing.Text;
+        else return;
+        typing.Fresh = false;
+        Change();
+    }
+
+    public override void FinishTyping(bool keep = true)
+    {
+        if (typing is not { } done) return;
+        typing = null;
+        if (keep && !done.Fresh && done.Filter.Type(done.Text))
+        {
+            TurnOn(done.Filter);
+            Touch();
+        }
+        Change();
+    }
+
+    /// Who sets a limit wants the modifier too, and all of it.
+    private void TurnOn(TradeFilter f)
+    {
+        if (IsTogether(f)) foreach (var o in f.Together!) o.On = true;
+        else f.On = true;
     }
 
     private Listing? Pointed => stage == Stage.Done && Offer >= 0 && Offer < result!.Offers.Count ? result.Offers[Offer] : null;
@@ -565,6 +661,7 @@ partial class PriceView : PanelView
             float x = width - 24 - Width(g, age + ago, 20);
             Text(g, ago, 20, Dim(Quiet), Text(g, age, 20, ink, x, middle), middle);
             Spots.Add(new(new(0, y, width, ListRow), null, Scroll, stage == Stage.Done ? i : -1));
+            if (pointed && o.Seller != "") DrawVisit(g, o, i, middle);
         }
         if (offers.Count > rows)
         {
@@ -580,6 +677,25 @@ partial class PriceView : PanelView
         }
         g.Restore(before);
         return y;
+    }
+
+    /// To the seller's hideout, or to the offer in the browser, where the site's button for that is.
+    private void DrawVisit(Graphics g, Listing o, int index, float middle)
+    {
+        const string Id = "visit";
+        bool travels = Travels && o.Id != "";
+        var label = travels ? "Go to hideout" : "Go to seller";
+        float w = Width(g, label, 18) + 24;
+        var box = new RectangleF(width * 0.68f, middle - 14, w, 28);
+        bool over = Hover == Id;
+        using (var back = new SolidBrush(over ? Rgb(0x4a3818) : Rgb(0x2a2010))) g.FillRectangle(back, box);
+        using (var pen = new Pen(over ? LineBright : Line)) g.DrawRectangle(pen, box);
+        Text(g, label, 18, over ? Gold : Rgb(0xecd096), box.X + 12, middle);
+        Spots.Add(new(box, () =>
+        {
+            var page = TradeSite.SellerPage(league, tab.Request(), o.Seller);
+            if (travels) Travel(page, o.Id); else Open(page);
+        }, Scroll, index, Id));
     }
 
     /// The mouse stays where it is, so it is on another offer afterwards.

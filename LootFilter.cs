@@ -58,9 +58,11 @@ static partial class LootFilter
         double[] steps = [top, Math.Max(top * 0.11, 5), Math.Max(top * 0.037, 3), 2, 1];
 
         var moves = new List<Move>();
+        List<string> cheapGems = [];
         foreach (var group in groups)
         {
             var tiers = group.ToDictionary(t => t.Name);
+            if (group.Key == Lineage) cheapGems = TakeCheapGems(group.ToList(), prices, !groups.Any(g => g.Key == "currency" && g.Any(t => t.Name == "e" && t.Shown)), moves);
             if (group.Key == "uniques") SortUniques(tiers, prices, top, uniquesFrom, moves);
             else SortItems(tiers, prices, steps, moves);
         }
@@ -80,6 +82,7 @@ static partial class LootFilter
         if (uniquesFrom > 0) HideCheapUniques(lines);
         if (lines.Count != length) throw new InvalidDataException("The new loot filter did not pass its check, so the last one stays.");
         foreach (var (at, blocks) in stacks.OrderByDescending(s => s.At)) lines.InsertRange(at, blocks);
+        HideGems(lines, cheapGems);
         SortSplinters(lines, loudest, prices, steps, moves);
         if (verisium) SortVerisium(lines, looks, each![0], steps, moves);
         Check(source, lines);
@@ -196,6 +199,35 @@ static partial class LootFilter
             var to = ladder.OrderBy(t => Math.Abs(Array.IndexOf(Ladder, t) - step)).ThenByDescending(t => Array.IndexOf(Ladder, t)).First();
             Put(item, from, tiers[to], price[0], moves);
         }
+    }
+
+    private const string Lineage = "gems->lineage";
+
+    /// NeverSink shows every lineage gem in every filter. The filters that hide currency worth less than an exalted hide
+    /// those gems as well. Few of them are traded, so with few trades it has to be among NeverSink's cheapest too.
+    private static List<string> TakeCheapGems(List<Tier> tiers, Prices prices, bool strict, List<Move> moves)
+    {
+        var cheap = new List<string>();
+        if (!strict) return cheap;
+        var last = tiers.MaxBy(t => Array.IndexOf(Ladder, t.Name));
+        foreach (var tier in tiers)
+            foreach (var item in tier.Items.ToList())
+            {
+                if (!prices.Items.TryGetValue(item, out var price) || price[0] > 1 || price[1] < (tier == last ? 3 : FewTrades)) continue;
+                tier.Items.Remove(item);
+                tier.Changed = true;
+                cheap.Add(item);
+                moves.Add(new Move(item, Lineage, tier.Name, "hidden", price[0]));
+            }
+        return cheap;
+    }
+
+    private static void HideGems(List<string> lines, List<string> gems)
+    {
+        int at = lines.FindIndex(l => l.StartsWith("Show") && l.Contains($"$type->{Lineage} "));
+        if (at < 0 || gems.Count == 0) return;
+        lines.InsertRange(at, [$"Hide # $type->{Lineage} $tier->cheap", "\tClass == \"Skill Gems\" \"Support Gems\"",
+            "\tBaseType == " + string.Join(" ", gems.Order(StringComparer.Ordinal).Select(g => $"\"{g}\"")), ""]);
     }
 
     /// The block for a group's most valuable drops, with the loudest sound, as if it was on. Null when the group has none.

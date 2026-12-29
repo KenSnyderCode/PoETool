@@ -19,6 +19,9 @@ class Settings
     public bool HideCheapUniques { get; set; }
     public int UniquesFrom { get; set; } = 10;
 
+    /// Whether an offer has "Go to hideout", which takes a login in PoETool's own browser window.
+    public bool TravelByClick { get; set; }
+
     /// The newest version the player has been told about, to say it once.
     public string ToldVersion { get; set; } = "";
     /// Whether the introduction has been shown.

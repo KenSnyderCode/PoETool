@@ -15,6 +15,8 @@ class PricePanel : Form
     private readonly Stopwatch clock = Stopwatch.StartNew();
     private bool wasActive, closing, giveBack;
 
+    public event Action<string, string>? TravelWanted;
+
     /// `key` is the hotkey that opened it, which closes it as well.
     public PricePanel(PanelView view, Rectangle game, nint gameWindow, Keys key)
     {
@@ -28,6 +30,7 @@ class PricePanel : Form
         animation.Tick += (_, _) => Draw();
         view.Changed += Draw;
         view.CloseWanted += () => BeginInvoke(Close);
+        view.TravelWanted += (page, offer) => { TravelWanted?.Invoke(page, offer); BeginInvoke(Close); };
         view.OpenWanted += link => { CraftOfExile.OpenLink(link); BeginInvoke(Close); };
     }
 
@@ -87,9 +90,22 @@ class PricePanel : Form
 
     protected override bool ProcessCmdKey(ref Message m, Keys pressed)
     {
+        if (view.IsTyping && (pressed & ~Keys.Shift) != (key & ~Keys.Alt))
+        {
+            if (pressed is Keys.Escape or Keys.Enter or Keys.Tab) view.FinishTyping(pressed != Keys.Escape);
+            // The rest comes back as characters.
+            else return false;
+            return true;
+        }
         if (pressed == Keys.Escape || (pressed & ~Keys.Alt) == (key & ~Keys.Alt)) Close();
         else if (pressed == Keys.Enter) _ = view.Search();
         return true;
+    }
+
+    protected override void OnKeyPress(KeyPressEventArgs e)
+    {
+        if (view.IsTyping) view.Type(e.KeyChar);
+        e.Handled = true;
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)

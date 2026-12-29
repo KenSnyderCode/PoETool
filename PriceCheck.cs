@@ -4,7 +4,7 @@ namespace PoETool;
 
 /// Opens the price check for the item under the mouse. One copy is sent to the game for each press of the hotkey;
 /// the trade site is only asked when the player clicks Search.
-class PriceCheck(string home, string fontPath) : IDisposable
+class PriceCheck(string home, string fontPath, Settings settings, TradeBrowser browser, Action<string> say) : IDisposable
 {
     /// Time for the game to draw its detailed tooltip after Alt goes down.
     private const int TooltipDelay = 110;
@@ -51,9 +51,14 @@ class PriceCheck(string home, string fontPath) : IDisposable
             if (Native.FrontWindow != window) return null;
             economy ??= new Economy(data!);
             PanelView view = goods is not null ? new GoodsView(goods, data!, screen.Size, mouse, economy, logos, prices, fontPath)
-                : new PriceView(item!, data!, screen, spot, mouse, site, logos, prices, fontPath);
+                : new PriceView(item!, data!, screen, spot, mouse, site, logos, prices, fontPath) { Travels = settings.TravelByClick };
             panel = new PricePanel(view, game, window, key);
             panel.FormClosed += (_, _) => panel = null;
+            panel.TravelWanted += async (page, offer) =>
+            {
+                try { if (await browser.Travel(page, offer) is { } trouble) say(trouble); }
+                catch (Exception e) { say(e.Message); }
+            };
             panel.Open();
             // The price of a stack is no search on the trade site, so it comes by itself.
             if (goods is not null) _ = view.Search();

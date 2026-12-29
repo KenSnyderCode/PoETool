@@ -53,6 +53,8 @@ abstract class PanelView : IDisposable
     public event Action? Changed;
     public event Action? CloseWanted;
     public event Action<string>? OpenWanted;
+    /// To the hideout of an offer: the page it is on, and its id there.
+    public event Action<string, string>? TravelWanted;
 
     protected PanelView(Size game, CurrencyPictures logos, string fontPath)
     {
@@ -63,6 +65,7 @@ abstract class PanelView : IDisposable
     protected void Change() => Changed?.Invoke();
     protected void Close() => CloseWanted?.Invoke();
     protected void Open(string link) => OpenWanted?.Invoke(link);
+    protected void Travel(string page, string offer) => TravelWanted?.Invoke(page, offer);
 
     public abstract bool IsMoving { get; }
     /// Enter.
@@ -79,17 +82,26 @@ abstract class PanelView : IDisposable
         Change();
     }
 
+    /// Whether what is typed goes into a number now.
+    public virtual bool IsTyping => false;
+    public virtual void Type(char typed) { }
+    public virtual void FinishTyping(bool keep = true) { }
+
     public bool IsClickable(Point at) => At(at)?.Click is not null;
 
     public void Click(Point at)
     {
-        At(at)?.Click?.Invoke();
+        var on = At(at);
+        FinishTyping();
+        on?.Click?.Invoke();
         Change();
     }
 
     public void Wheel(Point at, int steps)
     {
-        At(at, s => s.Wheel is not null)?.Wheel?.Invoke(steps);
+        var on = At(at, s => s.Wheel is not null);
+        if (on is not null) FinishTyping();
+        on?.Wheel?.Invoke(steps);
         Change();
     }
 

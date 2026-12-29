@@ -33,14 +33,25 @@ until you release Alt.
 too, and only while the game is in front. Change the keys in the window that opens at the start; later,
 double-click the tray icon or start PoETool again to get it back.
 
-**Ctrl+D** over an item checks its price, in a window over the game. Pick the modifiers that matter and click Search
+**Ctrl+D** over an item checks its price, in a window over the game. Pick the modifiers that matter, click a number at the
+right to type another (`150`, `150-170` for a range, `<170` for at most, nothing for any), and click Search
 to see what others ask for similar items on the official trade site. For an unidentified unique, pick which one it could
-be from the pictures. Point at an offer to see the whole item beside the list, with its tiers. A fractured modifier
-has a switch for whether it must be fractured on the others too. Tablets are compared by their uses left and modifiers, waystones by tier; tick a waystone's bonuses to
+be from the pictures. Point at an offer to see the whole item beside the list, with its tiers; "Go to seller"
+opens that seller's offer on the trade site, where "Travel to Hideout" is one click away. With "One-click Go to hideout"
+on in the settings (off at first) the button takes you there directly, see below. A fractured modifier
+has a switch for whether it must be fractured on the others too, and unrevealed desecrated modifiers can be searched by how many there are. Tablets are compared by their uses left and modifiers, waystones by tier; tick a waystone's bonuses to
 search for those as well. Keys to the trials go by area level. Currency and other stackable things show their poe.ninja price at once,
 and uniques and tablets show it above the search, with how much it went up or down this week. It searches the trade site only when
 you click, keeps to the trade site's limits, and buys nothing. Like other price checkers it uses the addresses behind the
 trade site, which GGG does not officially offer to tools; turn the hotkey off if you would rather not.
+
+**One-click "Go to hideout".** Travelling takes your login on the trade site, so for this PoETool has a browser window
+of its own (Microsoft Edge WebView2, part of Windows 11). You sign in once, on Path of Exile's own page. The browser
+keeps the login in `%LOCALAPPDATA%\PoETool\browser` on your PC. PoETool does not read it, copy it or send it anywhere.
+"Sign out" in the settings deletes that folder, and so does uninstalling. For each click it opens the seller's offer
+in that window, out of sight, and presses the site's own "Travel to Hideout" button once. When that does not work,
+because the item is sold or you are signed out, it shows you the page. GGG does not officially offer this to tools, and it happens with
+your account, so use it at your own risk; without it, "Go to seller" leaves the last click to you.
 
 **Live loot filters.** "Get live filters" in the window adds seven filters to the game's folder, `PoETool 0 Soft`
 to `PoETool 6 Uber Plus Strict`. They are NeverSink's standard filters (the ones FilterBlade starts from) with drops
@@ -64,6 +75,7 @@ The game drops a filter completely over one bad line, so every filter is checked
 - "Hide uniques worth less than" (off at first) is for people who don't want to list cheap uniques one by one. A base
   stays when any unique it can be is worth the amount. Uniques with special features, such as a corrupted
   enchantment or extra sockets, still show, because their price can be very different. Stackable things are not affected
+- Lineage gems worth an exalted or less are hidden in Very Strict and up, where cheap currency is hidden too
 - Items with few trades stay where NeverSink put them. Uncut gems and waystones are not touched
 - Normal bases that are worth a lot are highlighted, by item level. Nobody publishes their prices, so this is a list,
   `data/bases.json`, kept by hand; the daily price update sends it to everyone. It started as NeverSink's own list of
@@ -90,7 +102,7 @@ installation beside the real one.
 - Tray icon: double-click for settings, right-click to quit or open the debug folder. With "Keep screenshots"
   ticked, that folder holds full game screenshots of the last 20 reads
 - Names for the price check after a patch: `python tools/build_trade.py`. Tests without the game or the trade site,
-  see `PriceTest.cs`: `--trade`, `--spot`, `--panel`, `--live`, `--limits`
+  see `PriceTest.cs`: `--trade`, `--spot`, `--panel`, `--live`, `--limits`, `--travel`
 - Refresh weights after a patch: `python tools/build_weights.py`, then `run.cmd`
 - Test on a picture: `PoETool.exe --image in.png out.png`
 - Check a folder of pictures: `PoETool.exe --image folder out`
@@ -118,7 +130,7 @@ recognition and clean-up, `Weights.cs` matching and chances, `Overlay.cs` drawin
 the price check: `PriceCheck.cs` from hotkey to window, `TradeItem.cs` and `TradeData.cs` read the copied item,
 `FilterMaker.cs` and `TradeFilters.cs` what to search for, `TooltipSpot.cs` finds the lines on the screen,
 `TradeSite.cs` searches, `PriceView.cs` draws, `OfferCard.cs` shows a whole offer, `GoodsView.cs` has the prices of currency, `PanelView.cs` what both
-look like, `PricePanel.cs` is the window,
+look like, `PricePanel.cs` is the window, `TradeBrowser.cs` travels to hideouts,
 `DarkWindow.cs` the look of both windows, `Startup.cs` starting with Windows.
 
 ## Thanks
