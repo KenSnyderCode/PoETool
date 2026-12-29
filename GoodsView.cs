@@ -23,33 +23,53 @@ partial record Goods(string Name, int Count)
 }
 
 /// The price of one, a chaos and a divine, in exalted. Change is in percent over the last week, and Trades how many change hands.
-record GoodsPrice(double Exalted, double Chaos, double Divine, double? Change, double Trades, DateTime At);
+record GoodsPrice(double Exalted, double Chaos, double Divine, double? Change, double Trades, DateTime At)
+{
+    /// Null when it hardly changed.
+    public string? Week => Change is { } change && Math.Abs(change) >= 1 ? $"{(change > 0 ? "up" : "down")} {Math.Abs(change):0}% this week" : null;
+}
 
-/// poe.ninja's prices of now, which come from the game's own currency exchange. A list is fetched when the player
-/// checks something on it, and at most twice an hour.
+/// poe.ninja's prices of now: of what is traded by the stack from the game's own currency exchange, of uniques and
+/// tablets from what they are listed for. A list is fetched when the player checks something on it, and at most twice an hour.
 class Economy(TradeData data)
 {
-    private const string Address = "https://poe.ninja/poe2/api/economy/exchange/current/overview";
+    private const string Address = "https://poe.ninja/poe2/api/economy/", Stacks = "exchange/current/overview", Items = "stash/current/item/overview";
     private static readonly TimeSpan Fresh = TimeSpan.FromMinutes(30);
     private static readonly HttpClient Client = Make();
     private readonly Dictionary<string, (DateTime At, Dictionary<string, GoodsPrice> Prices)> lists = [];
 
     private static HttpClient Make()
     {
-        var client = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+        var client = new HttpClient(new HttpClientHandler { AutomaticDecompression = System.Net.DecompressionMethods.All }) { Timeout = TimeSpan.FromSeconds(15) };
         client.DefaultRequestHeaders.UserAgent.ParseAdd("PoETool/" + (typeof(Economy).Assembly.GetName().Version?.ToString(2) ?? "1"));
         return client;
     }
 
     /// Null when poe.ninja has no price or can't be reached.
-    public async Task<GoodsPrice?> Now(string name, string league)
+    public async Task<GoodsPrice?> Now(string name, string league) =>
+        data.Goods.GetValueOrDefault(name) is [_, { } kind] ? await Now(name, Stacks, kind, league) : null;
+
+    /// The same for a unique, whatever its rolls, or a tablet of this rarity, whatever its modifiers.
+    public Task<GoodsPrice?> Now(TradeItem item, string league) => !item.IsUnique ? Now(Key(item.Base, item.Rarity), Items, "PrecursorTablets", league) : Now(Key(item.Name, item.WrittenBase), Items, item.Category switch
     {
-        if (data.Goods.GetValueOrDefault(name) is not [_, { } kind]) return null;
+        "Amulet" or "Ring" or "Belt" => "UniqueAccessories",
+        "Flask" => "UniqueFlasks",
+        "Charm" => "UniqueCharms",
+        "Jewel" => "UniqueJewels",
+        "Relic" => "UniqueSanctumRelics",
+        TradeItem.TabletKind => "UniqueTablets",
+        var c => TradeItem.Weapons.Contains(c) ? "UniqueWeapons" : "UniqueArmours",
+    }, league);
+
+    private static string Key(string name, string kind) => name + ", " + kind;
+
+    private async Task<GoodsPrice?> Now(string name, string part, string kind, string league)
+    {
         if (!lists.TryGetValue(league + kind, out var list) || DateTime.UtcNow - list.At > Fresh)
         {
             try
             {
-                using var json = JsonDocument.Parse(await Client.GetStringAsync($"{Address}?league={Uri.EscapeDataString(league)}&type={kind}"));
+                using var json = JsonDocument.Parse(await Client.GetStringAsync($"{Address}{part}?league={Uri.EscapeDataString(league)}&type={kind}"));
                 list = (DateTime.UtcNow, Read(json.RootElement));
                 lists[league + kind] = list;
             }
@@ -64,14 +84,18 @@ class Economy(TradeData data)
         // Values are in divine.
         var rates = root.GetProperty("core").GetProperty("rates");
         double rate = rates.GetProperty("exalted").GetDouble();
-        var names = root.GetProperty("core").GetProperty("items").EnumerateArray().Concat(root.GetProperty("items").EnumerateArray())
+        // Uniques have their names with them, the others are in a list of their own.
+        var names = !root.TryGetProperty("items", out var items) ? [] : root.GetProperty("core").GetProperty("items").EnumerateArray().Concat(items.EnumerateArray())
             .DistinctBy(i => i.GetProperty("id").GetString()).ToDictionary(i => i.GetProperty("id").GetString()!, i => i.GetProperty("name").GetString()!);
+        string? NameOf(JsonElement line) => line.TryGetProperty("baseType", out var kind) && (line.GetProperty("name").GetString() != kind.GetString() || line.TryGetProperty("variant", out kind))
+            ? Key(line.GetProperty("name").GetString()!, kind.GetString()!)
+            : names.GetValueOrDefault(line.GetProperty("id").GetString()!);
         double? Number(JsonElement of, string name) => of.TryGetProperty(name, out var n) && n.ValueKind == JsonValueKind.Number ? n.GetDouble() : null;
         double chaos = Number(rates, "chaos") ?? 0;
         var prices = new Dictionary<string, GoodsPrice>();
         foreach (var line in root.GetProperty("lines").EnumerateArray())
-            if (Number(line, "primaryValue") is > 0 and var value && names.TryGetValue(line.GetProperty("id").GetString()!, out var name))
-                prices[name] = new(value * rate, chaos > 0 ? rate / chaos : 0, rate, line.TryGetProperty("sparkline", out var week) && week.ValueKind == JsonValueKind.Object ? Number(week, "totalChange") : null,
+            if (Number(line, "primaryValue") is > 0 and var value && NameOf(line) is { } name)
+                prices[name] = new(value * rate, chaos > 0 ? rate / chaos : 0, rate, (line.TryGetProperty("sparkline", out var week) || line.TryGetProperty("sparkLine", out week)) && week.ValueKind == JsonValueKind.Object ? Number(week, "totalChange") : null,
                     (Number(line, "volumePrimaryValue") ?? 0) / value, now);
         return prices;
     }
@@ -156,9 +180,9 @@ class GoodsView : PanelView
             var now = rates with { Chaos = p.Chaos > 0 ? p.Chaos : rates.Chaos, Divine = p.Divine, Mirror = rates.Divine > 0 ? rates.Mirror * p.Divine / rates.Divine : 0 };
             y = DrawTable(g, y, p.Exalted, now);
             var notes = new List<string>();
-            if (p.Change is { } change && Math.Abs(change) >= 1) notes.Add($"{(change > 0 ? "up" : "down")} {Math.Abs(change):0}% this week");
+            if (p.Week is { } week) notes.Add(week);
             if (p.Trades < FewTrades) notes.Add("rarely traded, so a rough guide");
-            if (notes.Count > 0) { Centred(g, string.Join(" · ", notes), 18, p.Change > 0 ? Rgb(0x8fbf8f) : Pale, y + 11); y += 25; }
+            if (notes.Count > 0) { Centred(g, string.Join(" · ", notes), 18, p.Change > 0 ? Rising : Pale, y + 11); y += 25; }
         }
         else if (!busy) { Centred(g, "No price known", 22, Problem, y + 14); y += 34; }
 

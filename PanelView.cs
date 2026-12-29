@@ -32,7 +32,7 @@ record Rates(double Chaos, double Divine, double Mirror)
 abstract class PanelView : IDisposable
 {
     protected static readonly Color Gold = Rgb(0xffe37a), Line = Rgb(0xa87b32), LineBright = Rgb(0xe0b768), Quiet = Rgb(0x7f7a70), Hint = Rgb(0x8a8272),
-        Pale = Rgb(0xa59f92), Problem = Rgb(0xff9a5a);
+        Pale = Rgb(0xa59f92), Problem = Rgb(0xff9a5a), Rising = Rgb(0x8fbf8f);
 
     protected record Spot(RectangleF Area, Action? Click = null, Action<int>? Wheel = null, int Offer = -1, string? Id = null);
 

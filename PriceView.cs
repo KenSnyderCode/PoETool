@@ -31,6 +31,11 @@ partial class PriceView : PanelView
     private readonly Bitmap? tooltip;
     private readonly TradeSite site;
     private readonly string league;
+    private readonly Prices prices;
+    /// What a unique or a tablet usually goes for: today's price list at first, then poe.ninja's price of now.
+    private GoodsPrice? usual;
+    private bool usualAsked;
+    private Economy? economy;
     private readonly float width, tooltipLeft, tooltipHeight;
 
     private TradePreset tab;
@@ -52,8 +57,10 @@ partial class PriceView : PanelView
     public PriceView(TradeItem item, TradeData data, Bitmap screen, TooltipSpot? spot, Point mouse, TradeSite site, CurrencyPictures logos, Prices prices, string fontPath) : base(screen.Size, logos, fontPath)
     {
         (this.item, this.data, this.spot, this.mouse, this.site, league, rates) = (item, data, spot, mouse, site, prices.League, Rates.From(prices));
+        this.prices = prices;
         presets = TradePreset.For(item, data);
         tab = presets[0];
+        FindUsual();
         if (spot is not null)
         {
             tooltip = screen.Clone(spot.Area, PixelFormat.Format32bppPArgb);
@@ -65,6 +72,44 @@ partial class PriceView : PanelView
         PanelWidth = width;
         if (item is { IsUnique: true, Unidentified: true }) FindChoices(prices);
         Place();
+    }
+
+    // ---- What a unique or a tablet usually goes for.
+
+    private void FindUsual()
+    {
+        (usual, usualAsked) = (null, false);
+        if ((prices.Uniques.GetValueOrDefault(item.WrittenBase) ?? []).FirstOrDefault(u => u[0].GetString() == item.Name) is { } known)
+            usual = new(known[1].GetDouble(), rates.Chaos, rates.Divine, null, 0, prices.Date.UtcDateTime);
+    }
+
+    /// These are all that poe.ninja has besides what is traded by the stack.
+    private bool HasUsual => item.IsUnique ? !item.Unidentified || chosen is not null : item.IsTablet;
+
+    /// Asks poe.ninja, not the trade site, so it needs no click.
+    public async Task Follow(Economy economy)
+    {
+        this.economy = economy;
+        var mine = item;
+        if (!HasUsual) return;
+        await Logos.Load(Rates.Names);
+        Change();
+        var now = await economy.Now(mine, league);
+        if (item != mine) return;
+        (usual, usualAsked) = (now ?? usual, true);
+        Change();
+    }
+
+    private float DrawUsual(Graphics g, float y)
+    {
+        if (!HasUsual) return y;
+        // The line is there from the start, so that nothing moves down under the mouse.
+        var words = new List<object> { (usual is null ? usualAsked ? "No price from poe.ninja" : "poe.ninja ..." : item.IsUnique ? "poe.ninja " : $"poe.ninja, any {item.Rarity.ToLowerInvariant()} one ", Hint, 19f) };
+        if (usual is { } u) words.Add((Worth(u.Exalted, rates with { Chaos = u.Chaos > 0 ? u.Chaos : rates.Chaos, Divine = u.Divine }), Pale, 19f));
+        if (usual?.Week is { } week) words.Add((" · " + week, usual.Change > 0 ? Rising : Pale, 19f));
+        float x = (width - words.Sum(w => Measure(g, w))) / 2;
+        foreach (var w in words) x = Piece(g, w, x, y + 14, c => c, 255);
+        return y + 33;
     }
 
     // ---- Which unique an unidentified one is.
@@ -93,6 +138,8 @@ partial class PriceView : PanelView
         item = item.As(kind);
         presets = TradePreset.For(item, data);
         tab = presets[0];
+        FindUsual();
+        if (economy is not null) _ = Follow(economy);
         Place();
     }
 
@@ -298,6 +345,7 @@ partial class PriceView : PanelView
         y = DrawTabs(g, y);
         y = DrawTerms(g, y + 7);
         y = Rule(g, y);
+        y = DrawUsual(g, y);
         y = DrawResults(g, y, time, rows);
         return DrawEnd(g, y, OpenSite);
     }

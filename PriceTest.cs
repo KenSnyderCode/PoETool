@@ -84,7 +84,7 @@ static class PriceTest
         var item = TradeItem.Parse(text, data);
         var spot = Array.IndexOf(steps, "lost") >= 0 ? null : TooltipSpot.Find(screen, item, new(screen.Width / 2, screen.Height / 2));
         using var site = new TradeSite(data, new Pretend(answers));
-        using var view = new PriceView(item, data, screen, spot, new(screen.Width / 2, screen.Height / 2), site, new CurrencyPictures(data, Path.Combine(answers, "currency")), Known, font);
+        using var view = new PriceView(item, data, screen, spot, new(screen.Width / 2, screen.Height / 2), site, new CurrencyPictures(data, Path.Combine(answers, "currency")), steps.Contains("live") ? Known with { League = FilterUpdater.NewestPrices().League } : Known, font);
         float scale = TooltipSpot.Scale(screen.Height);
         File.WriteAllLines(Path.Combine(folder, "bare.txt"), view.BareLines);
         view.OpenWanted += link => File.WriteAllText(Path.Combine(folder, "link.txt"), link);
@@ -98,6 +98,7 @@ static class PriceTest
         }
         await view.Pictures;
         Save("start");
+        if (steps.Contains("live")) { await view.Follow(new Economy(data)); Save("live"); }
         foreach (var step in steps)
         {
             var at = step.Contains(':') ? step[(step.IndexOf(':') + 1)..].Split(',').Select(int.Parse).ToArray() : [];

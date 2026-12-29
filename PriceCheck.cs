@@ -57,6 +57,8 @@ class PriceCheck(string home, string fontPath) : IDisposable
             panel.Open();
             // The price of a stack is no search on the trade site, so it comes by itself.
             if (goods is not null) _ = view.Search();
+            // Nor is what a unique or a tablet usually goes for.
+            else if (view is PriceView { } check) _ = check.Follow(economy);
             return null;
         }
         catch (FormatException e) { return e.Message; }

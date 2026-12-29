@@ -47,6 +47,8 @@ partial class TradeItem
     public const string TabletKind = "TowerAugment", WaystoneKind = "Map";
 
     public string Rarity = "", Name = "", Base = "", Category = "";
+    /// The base as the item has it, which the trade data may not know.
+    public string WrittenBase = "";
     public int ItemLevel, AreaLevel, Quality, Sockets, UnidentifiedTier;
     public bool Unidentified, Corrupted, TwiceCorrupted, Mirrored, Sanctified;
     public double Armour, Evasion, EnergyShield, Ward, Block, Physical, Elemental, Crit, AttacksPerSecond, Reload, Spirit;
@@ -126,6 +128,7 @@ partial class TradeItem
             foreach (var word in new[] { "Superior ", "Exceptional " })
                 if (item.Base.StartsWith(word)) item.Base = item.Base[word.Length..];
         // A magic item's name is around its base: "Crackling Temple Maul of the Brute".
+        item.WrittenBase = item.Base;
         if (!data.Bases.ContainsKey(item.Base)) item.Base = Phrases(item.Base).Where(data.Bases.ContainsKey).MaxBy(p => p.Length) ?? item.Base;
         if (!data.Bases.TryGetValue(item.Base, out var category) || (!item.IsUnique && UniquesOnly.Contains(category)))
             throw new FormatException("There is no price for this kind of item yet.");
