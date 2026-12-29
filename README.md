@@ -35,7 +35,8 @@ double-click the tray icon or start PoETool again to get it back.
 
 **Ctrl+D** over an item checks its price, in a window over the game. Pick the modifiers that matter and click Search
 to see what others ask for similar items on the official trade site. For an unidentified unique, pick which one it could
-be from the pictures. Point at an offer to see the whole item beside the list, with its tiers. Tablets are compared by their uses left and modifiers, waystones by tier; tick a waystone's bonuses to
+be from the pictures. Point at an offer to see the whole item beside the list, with its tiers. A fractured modifier
+has a switch for whether it must be fractured on the others too. Tablets are compared by their uses left and modifiers, waystones by tier; tick a waystone's bonuses to
 search for those as well. Keys to the trials go by area level. Currency and other stackable things show their poe.ninja price at once,
 and uniques and tablets show it above the search, with how much it went up or down this week. It searches the trade site only when
 you click, keeps to the trade site's limits, and buys nothing. Like other price checkers it uses the addresses behind the

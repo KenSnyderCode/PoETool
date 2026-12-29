@@ -39,6 +39,7 @@ class FilterMaker(TradeItem item, TradeData data, double range)
         AddEmpty(on: !item.IsTablet);
         AddNoCannon();
         AddRest(s => s);
+        AddEither(mustBeFractured: true);
         return filters;
     }
 
@@ -75,13 +76,27 @@ class FilterMaker(TradeItem item, TradeData data, double range)
             && oiled.Sources[0].Line.Text.Oils == 1) (oiled.On, oiled.Hidden) = (false, true);
         foreach (var f in filters)
         {
-            if (f.Kind is "fractured" or "desecrated" or "crafted" && f.Sources[0].Line.Stat.Ids.ContainsKey("explicit")) f.Hidden = true;
+            // A fractured one is why someone would look for it, so it stays in sight.
+            if (f.Kind is "desecrated" or "crafted" && f.Sources[0].Line.Stat.Ids.ContainsKey("explicit")) f.Hidden = true;
             else if (f.Kind == "skill" && f.HasLimit) f.Hidden = !(f.On = f.Value >= 19);
         }
         if (item.IsUnique && filters.Count(f => !f.Hidden) <= 3) foreach (var f in filters.Where(f => !f.Hidden)) f.On = true;
         AddNoCannon();
         AddRest(AsExplicit);
+        AddEither(mustBeFractured: false);
         return filters;
+    }
+
+    private void AddEither(bool mustBeFractured)
+    {
+        foreach (var f in filters.Where(f => f.Kind == "fractured"))
+            if (f.Sources[0].Line.Stat.Ids.GetValueOrDefault("explicit") is { } plain) (f.Either, f.MustBeFractured) = ([.. plain, .. f.Ids], mustBeFractured);
+        // With its switch it stands for the plain one too, so that would be there twice.
+        foreach (var f in filters.Where(f => f.Either is not null).ToList())
+        {
+            var lines = f.Sources.Select(s => s.Line).ToHashSet();
+            filters.RemoveAll(o => o.Kind == "explicit" && lines.SetEquals(o.Sources.Select(s => s.Line)));
+        }
     }
 
     private static StatTotal AsExplicit(StatTotal s) =>

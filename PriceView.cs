@@ -364,6 +364,9 @@ partial class PriceView : PanelView
         }
         DrawChip(g, f, joined, right - ChipIn, middle);
         Spots.Add(Own(f, new(left + TickIn - 14, top - 4, right - left - TickIn - ChipIn + 18, bottom - top + 8), id));
+        if (f.Either is null) return;
+        float text = f.Sources.Select(s => spot!.Lines.TryGetValue(s.Line, out var box) ? (box.Left - spot.Area.X) / Scale + tooltipLeft : left).Min();
+        DrawFractured(g, f, left, left + TickIn + (bracket ? 30 : 18), text, middle);
     }
 
     private void DrawRow(Graphics g, TradeFilter f, float y)
@@ -377,6 +380,33 @@ partial class PriceView : PanelView
         Centred(g, f.Text, size, f.On ? On : Off, y + RowHeight / 2);
         DrawChip(g, f, false, width - tooltipLeft - ChipIn, y + RowHeight / 2);
         Spots.Add(Own(f, new(0, y, width, RowHeight), id));
+        DrawFractured(g, f, tooltipLeft, tooltipLeft + TickIn + 18, (width - Width(g, f.Text, size)) / 2, y + RowHeight / 2);
+    }
+
+    /// The switch on a fractured modifier: lit when it has to be fractured on the others too. It goes between the diamond
+    /// and the text, or before the diamond when the text is too long for that.
+    private void DrawFractured(Graphics g, TradeFilter f, float edge, float left, float textLeft, float middle)
+    {
+        if (f.Either is null) return;
+        const string Label = "Fractured";
+        const float High = 23;
+        float size = 17, room = textLeft - left - 8;
+        while (size > 14 && Width(g, Label, size) + 12 > room) size--;
+        if (Width(g, Label, size) + 12 > room) size = 13;
+        float w = Width(g, Label, size) + 12;
+        if (w > room) left = Math.Max(edge + 2, edge + TickIn - 19 - w);
+        var box = new RectangleF(left, middle - High / 2, w, High);
+        var id = "fractured" + tab.Filters.IndexOf(f);
+        bool lit = f.On && f.MustBeFractured;
+        using (var back = new SolidBrush(lit ? Rgb(0x33270f) : Color.FromArgb(242, 20, 17, 13))) g.FillRectangle(back, box);
+        using (var pen = new Pen(lit ? LineBright : Hover == id ? Rgb(0x8f7341) : Rgb(0x463a25))) g.DrawRectangle(pen, box);
+        Text(g, Label, size, lit ? Gold : Hover == id ? Rgb(0xcfc4ab) : Rgb(0x8a8272), box.X + 6, middle);
+        Spots.Add(new(box, () =>
+        {
+            // Who asks for it wants the modifier too.
+            if (lit) f.MustBeFractured = false; else f.On = f.MustBeFractured = true;
+            Touch();
+        }, Own(f, box, id).Wheel, Id: id));
     }
 
     private Spot Own(TradeFilter f, RectangleF area, string id) => new(area, () => { f.On = !f.On; Touch(); }, steps =>

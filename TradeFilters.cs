@@ -9,6 +9,10 @@ class TradeFilter
     public required string[] Ids;
     public required string Text;
     public string Kind = "";
+    /// Of a fractured modifier: the ids for having it at all, fractured or not. The site keeps the two apart.
+    public string[]? Either;
+    /// Whether it has to be fractured on the others as well. To craft on it does, to use it hardly matters.
+    public bool MustBeFractured;
     public bool On, Hidden, Not;
     /// A modifier Exiled Exchange 2 only offers as part of a total or a property.
     public bool Extra;
@@ -175,8 +179,8 @@ partial class TradePreset
             }
             else if (f.Not) none.Add(One(f, f.Ids[0]));
             else if (f.Kind == "empty") groups.Add(new JsonObject { ["type"] = "count", ["value"] = new JsonObject { ["min"] = 1, ["max"] = 1 }, ["filters"] = new JsonArray(One(f, f.Ids[0])) });
-            else if (f.Ids.Length == 1) all.Add(One(f, f.Ids[0]));
-            else groups.Add(new JsonObject { ["type"] = "count", ["value"] = new JsonObject { ["min"] = 1 }, ["filters"] = new JsonArray([.. f.Ids.Select(id => One(f, id))]) });
+            else if ((f.MustBeFractured ? null : f.Either) is var either && (either ?? f.Ids) is [var only]) all.Add(One(f, only));
+            else groups.Add(new JsonObject { ["type"] = "count", ["value"] = new JsonObject { ["min"] = 1 }, ["filters"] = new JsonArray([.. (either ?? f.Ids).Select(id => One(f, id))]) });
         }
         if (none.Count > 0) groups.Add(new JsonObject { ["type"] = "not", ["filters"] = none });
         query["stats"] = groups;
