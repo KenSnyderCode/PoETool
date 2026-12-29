@@ -205,6 +205,7 @@ class App : ApplicationContext
     private readonly PriceCheck prices;
     private readonly TradeBrowser browser = new();
     private readonly StashHelper stash;
+    private readonly RitualHelper ritual;
     /// Every hotkey and what it does, for the settings window.
     private readonly List<(Hotkey Hotkey, string What)> hotkeys = [];
     private readonly Updater updater = new();
@@ -248,6 +249,7 @@ class App : ApplicationContext
         hotkeys.Add((priceKeys, PriceLabel));
         prices = new PriceCheck(AppContext.BaseDirectory, font, settings, browser, Say);
         stash = new StashHelper(settings, font, Say);
+        ritual = new RitualHelper(AppContext.BaseDirectory, font, settings);
         timer.Tick += (_, _) => Tick();
         timer.Start();
         hourly.Tick += (_, _) => { UpdateFilter(); CheckForUpdate(); };
@@ -312,6 +314,7 @@ class App : ApplicationContext
                 Say($"{Hotkey.Name(keys.Keys)} is used by another program. Double-click this icon to pick other keys.");
             }
         stash.Follow(game);
+        ritual.Follow(game);
         if (!Native.AltHeld || keepClear) game = null;
         if (game is null)
         {
@@ -448,6 +451,7 @@ class App : ApplicationContext
         foreach (var (keys, _) in hotkeys) keys.Dispose();
         prices.Dispose();
         stash.Dispose();
+        ritual.Dispose();
         browser.Dispose();
         tray.Visible = false;
         base.ExitThreadCore();

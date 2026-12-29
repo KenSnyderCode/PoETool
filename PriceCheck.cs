@@ -46,7 +46,7 @@ class PriceCheck(string home, string fontPath, Settings settings, TradeBrowser b
                 return (null, item, TooltipSpot.Find(screen, item, mouse));
             });
             site ??= new TradeSite(data!, log: Path.Combine(Installation.Home, "trade-log.txt"));
-            logos ??= new CurrencyPictures(data!, Path.Combine(Installation.Home, "currency"));
+            logos ??= new CurrencyPictures(data!.Currencies, Path.Combine(Installation.Home, "currency"));
             // The player may have gone elsewhere in the meantime.
             if (Native.FrontWindow != window) return null;
             economy ??= new Economy(data!);

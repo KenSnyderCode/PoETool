@@ -64,6 +64,17 @@ static class PriceTest
                 File.WriteAllLines(Path.Combine(output, "stash.txt"), Stash(shots, output, font));
                 return 0;
 
+            // PoETool --ritual folder out: the prices drawn on the ritual in each picture, and what happens under a tooltip. Out is a folder.
+            case ["--ritual", var rituals, var drawn]:
+                Directory.CreateDirectory(drawn);
+                File.WriteAllLines(Path.Combine(drawn, "ritual.txt"), Ritual(Data(), home, rituals, drawn, font));
+                return 0;
+
+            // PoETool --hotkey out.txt: what a game that reads the keys themselves sees of a hotkey that is held. With F23, which nobody has.
+            case ["--hotkey", var held]:
+                File.WriteAllLines(held, HotkeyTest.Run());
+                return 0;
+
             // PoETool --limits out.txt: whether it keeps to the limits of the trade site.
             case ["--limits", var limits]:
                 File.WriteAllLines(limits, Limits());
@@ -144,6 +155,89 @@ static class PriceTest
         return lines;
     }
 
+    private static List<string> Ritual(TradeData data, string home, string shots, string output, string font)
+    {
+        var lines = new List<string>();
+        var clock = Stopwatch.StartNew();
+        var pictures = new RitualPictures(Path.Combine(home, "data", "pictures.bin"));
+        lines.Add($"{pictures.Count} pictures in {clock.ElapsedMilliseconds} ms");
+        var logos = new CurrencyPictures(data.Currencies, Path.Combine(Installation.Home, "currency"));
+        logos.Load(Rates.Names).GetAwaiter().GetResult();
+        var prices = FilterUpdater.NewestPrices();
+        void Check(string what, bool good) => lines.Add((good ? "ok     " : "WRONG  ") + what);
+        foreach (var path in Directory.GetFiles(shots, "*.png").Order())
+        {
+            using var picture = Load(path);
+            var whole = new Rectangle(Point.Empty, picture.Size);
+            var spot = RitualSpot.Find(picture.Size, part => picture.Clone(Rectangle.Intersect(part, whole), PixelFormat.Format32bppPArgb));
+            lines.Add($"{Path.GetFileName(path)} {(spot is { } s ? $"ritual {s.Score:0.00} at {s.Corner.X:0},{s.Corner.Y:0}" : "-")}");
+            if (spot is not { } found) continue;
+            float scale = TooltipSpot.Scale(picture.Height);
+            var around = Rectangle.Intersect(RitualSpot.Around(found.Corner, scale), whole);
+            var board = new RitualBoard(pictures);
+            bool Look(Bitmap screen)
+            {
+                using var grid = screen.Clone(around, PixelFormat.Format32bppPArgb);
+                return board.Look(RitualSpot.Pixels(grid), grid.Width, found.Corner.X - around.X, found.Corner.Y - around.Y, scale);
+            }
+            var tags = new RitualTagsView(picture.Size, logos, font, prices) { From = RitualStops.Exalted(RitualStops.Usual, prices.Divine) };
+            using var slider = new RitualSliderView(picture.Size, logos, font, found.Corner.X / scale + RitualSpot.Across * RitualSpot.Cell / 2, RitualStops.Usual);
+            // As on the screen, with the prices over the game.
+            Bitmap Shown(Bitmap game)
+            {
+                var screen = (Bitmap)game.Clone();
+                using var g = Graphics.FromImage(screen);
+                tags.Items = [.. board.Shown];
+                using var prices = tags.Draw(0, out _);
+                g.DrawImage(prices, new Rectangle(Point.Round(found.Corner), prices.Size));
+                using var bar = slider.Draw(0, out var corner);
+                g.DrawImage(bar, new Rectangle(corner, bar.Size));
+                return screen;
+            }
+            string Now() => string.Join(", ", board.Shown.Select(i => i.Names[0]).Order());
+            Look(picture);
+            clock.Restart();
+            Look(picture);
+            long took = clock.ElapsedMilliseconds;
+            foreach (var item in board.Shown.OrderBy(i => i.Cells.Y).ThenBy(i => i.Cells.X))
+                lines.Add($"    {item.Cells.X},{item.Cells.Y} {item.Cells.Width}x{item.Cells.Height} {item.Likeness:0.00} {string.Join(" / ", item.Names.Take(3))}: {(tags.PriceOf(item) is { } p ? $"{p.Least} to {p.Most} ex" : "no price")}");
+            var all = Now();
+            using (var shown = Shown(picture))
+            {
+                shown.Save(Path.Combine(output, Path.GetFileName(path)));
+                clock.Restart();
+                bool changed = false;
+                for (int i = 0; i < 10; i++) changed |= Look(shown);
+                lines.Add($"    all of them known in {took} ms, a look after that takes {clock.ElapsedMilliseconds / 10.0:0.0} ms");
+                Check("stays the same with the prices on the screen", !changed && Now() == all);
+            }
+            // The game's tooltip over the upper half; our prices still on the first of the looks.
+            using var covered = (Bitmap)picture.Clone();
+            using (var g = Graphics.FromImage(covered))
+            using (var dark = new SolidBrush(Color.FromArgb(245, 8, 8, 10)))
+                g.FillRectangle(dark, found.Corner.X + 20 * scale, 0, 700 * scale, found.Corner.Y + 4.4f * RitualSpot.Cell * scale);
+            int hidden = board.Shown.Count(i => i.Cells.Y < 4), before = board.Shown.Count();
+            using (var first = Shown(covered)) Look(first);
+            for (int i = 0; i < 3; i++) using (var next = Shown(covered)) Look(next);
+            Check($"hides {hidden} of {before} under a tooltip: {Now()}", board.Shown.Count() == before - hidden || board.Shown.All(i => i.Cells.Y >= 4 || i.Cells.X > 9));
+            for (int i = 0; i < 3; i++) using (var next = Shown(picture)) Look(next);
+            Check("has all of them again after it", Now() == all);
+            // Other items, as after a reroll: the same ones two cells further.
+            using var rerolled = (Bitmap)picture.Clone();
+            using (var g = Graphics.FromImage(rerolled))
+            {
+                float two = 2 * RitualSpot.Cell * scale, high = RitualSpot.Down * RitualSpot.Cell * scale;
+                var old = Rectangle.Round(new RectangleF(found.Corner.X, found.Corner.Y, two, high));
+                g.DrawImage(picture, old with { X = (int)MathF.Round(old.X + two) }, old, GraphicsUnit.Pixel);
+                g.DrawImage(picture, old, old with { X = (int)MathF.Round(old.X + 3 * two) }, GraphicsUnit.Pixel);
+            }
+            for (int i = 0; i < 4; i++) using (var next = Shown(rerolled)) Look(next);
+            Check("finds them two cells further after a reroll", Now() == all && board.Shown.All(i => i.Cells.X >= 2));
+            tags.Dispose();
+        }
+        return lines;
+    }
+
     private static Prices Known => Prices.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "data", "prices.json"))) with { League = "Test League" };
 
     private static Bitmap Load(string path)
@@ -162,7 +256,7 @@ static class PriceTest
         var middle = new Point(screen.Width / 2, screen.Height / 2);
         if (Goods.Read(text, data, Known) is { } goods)
         {
-            using var pile = new GoodsView(goods, data, screen.Size, middle, new Economy(data), new CurrencyPictures(data, Path.Combine(answers, "currency")), Known with { League = FilterUpdater.NewestPrices().League }, font);
+            using var pile = new GoodsView(goods, data, screen.Size, middle, new Economy(data), new CurrencyPictures(data.Currencies, Path.Combine(answers, "currency")), Known with { League = FilterUpdater.NewestPrices().League }, font);
             if (steps.Contains("live")) await pile.Search();
             else await pile.Pictures;
             using var small = pile.Draw(0.3, out var at);
@@ -173,7 +267,7 @@ static class PriceTest
         var item = TradeItem.Parse(text, data);
         var spot = Array.IndexOf(steps, "lost") >= 0 ? null : TooltipSpot.Find(screen, item, new(screen.Width / 2, screen.Height / 2));
         using var site = new TradeSite(data, new Pretend(answers));
-        using var view = new PriceView(item, data, screen, spot, new(screen.Width / 2, screen.Height / 2), site, new CurrencyPictures(data, Path.Combine(answers, "currency")), steps.Contains("live") ? Known with { League = FilterUpdater.NewestPrices().League } : Known, font);
+        using var view = new PriceView(item, data, screen, spot, new(screen.Width / 2, screen.Height / 2), site, new CurrencyPictures(data.Currencies, Path.Combine(answers, "currency")), steps.Contains("live") ? Known with { League = FilterUpdater.NewestPrices().League } : Known, font);
         float scale = TooltipSpot.Scale(screen.Height);
         File.WriteAllLines(Path.Combine(folder, "bare.txt"), view.BareLines);
         view.OpenWanted += link => File.WriteAllText(Path.Combine(folder, "link.txt"), link);
@@ -266,7 +360,7 @@ static class PriceTest
         foreach (var way in new[] { "Esc", "the hotkey", "a click beside it" })
         {
             bool closed = false;
-            var panel = new PricePanel(new PriceView(item, data, screen, spot, new(screen.Width / 2, screen.Height / 2), site, new CurrencyPictures(data, Path.Combine(answers, "currency")), Known, font),
+            var panel = new PricePanel(new PriceView(item, data, screen, spot, new(screen.Width / 2, screen.Height / 2), site, new CurrencyPictures(data.Currencies, Path.Combine(answers, "currency")), Known, font),
                 new Rectangle(-9000, 0, screen.Width, screen.Height), before, Keys.Control | Keys.D);
             panel.FormClosed += (_, _) => closed = true;
             panel.Open();

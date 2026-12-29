@@ -62,6 +62,11 @@ and modifiers. A waystone's text does not say how many modifiers it has, so that
 each modifier. From six on there are none left, so 6 also finds waystones with more, and 7 or 8 finds the corrupted ones
 with six or more: the game's search has no way to tell those apart. All of it can be turned off in the settings.
 
+**Prices at a ritual.** Open the favours of a ritual and every item with a known market price shows it, with a bright frame
+around the ones from the price you set with the slider under the window. It knows the items by their pictures and uses the
+daily price list, so nothing is sent to the game or asked from the trade site. Prices are for one item, also on a stack, and
+`+` means that several items share the picture, so it can be worth more. Rare items show nothing.
+
 **Live loot filters.** "Get live filters" in the window adds seven filters to the game's folder, `PoETool 0 Soft`
 to `PoETool 6 Uber Plus Strict`. They are NeverSink's standard filters (the ones FilterBlade starts from) with drops
 moved between their own tiers by market prices; colours and sounds stay. Nobody's own filters are read, changed
@@ -92,7 +97,7 @@ The game drops a filter completely over one bad line, so every filter is checked
 - Prices are poe.ninja's. A GitHub Action in KenSnyderCode/PoETool runs `tools/build_prices.py` once a day and every
   copy of PoETool fetches the result; `data/prices.json` is what it starts with
 
-It takes one picture of the screen per Alt press and does all its attempts on that picture. To see whether the stash or a shop is
+It takes one picture of the screen per Alt press and does all its attempts on that picture. To see whether the stash, a shop or a ritual is
 open it looks at a few small parts of the screen a few times a second. It sends the game only two things: its own copy
 keys, Ctrl+C, once per press of the hotkey (and once more with Alt if the text came without the modifiers' details), which
 puts the item's text on the clipboard and in the link to Craft of Exile; and, for a click on a search for the stash, the
@@ -113,7 +118,8 @@ installation beside the real one.
 - Tray icon: double-click for settings, right-click to quit or open the debug folder. With "Keep screenshots"
   ticked, that folder holds full game screenshots of the last 20 reads
 - Names for the price check after a patch: `python tools/build_trade.py`. Tests without the game or the trade site,
-  see `PriceTest.cs`: `--trade`, `--spot`, `--panel`, `--live`, `--limits`, `--travel`, `--stash`
+  see `PriceTest.cs`: `--trade`, `--spot`, `--panel`, `--live`, `--limits`, `--travel`, `--stash`, `--ritual`, `--hotkey`
+- Pictures for the prices at a ritual, after a new league: `python tools/build_pictures.py folder` (needs Pillow)
 - Refresh weights after a patch: `python tools/build_weights.py`, then `run.cmd`
 - Test on a picture: `PoETool.exe --image in.png out.png`
 - Check a folder of pictures: `PoETool.exe --image folder out`

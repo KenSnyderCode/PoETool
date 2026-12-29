@@ -101,6 +101,14 @@ static class Native
         Send(paste ? Tap(VK_RETURN) : Tap(VK_BACK, VK_RETURN));
     }
 
+    /// Tells every program that a key is up, also when the player still holds it.
+    public static void Release(Keys key)
+    {
+        var up = new[] { Key((ushort)key, up: true) };
+        // When Windows refuses, all is as if this was never tried.
+        _ = SendInput(1, up, Marshal.SizeOf<INPUT>());
+    }
+
     private static INPUT Key(ushort key, bool up = false) =>
         new() { Type = 1, Keyboard = new() { Key = key, Scan = (ushort)MapVirtualKey(key, 0), Flags = up ? 2u : 0 } };
 

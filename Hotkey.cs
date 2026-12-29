@@ -82,8 +82,25 @@ class Hotkey : NativeWindow, IDisposable
 
     protected override void WndProc(ref Message m)
     {
-        if (m.Msg == WM_HOTKEY) Pressed?.Invoke();
+        if (m.Msg == WM_HOTKEY)
+        {
+            // Windows keeps the press from the game, but still says that the key is down when the game asks, and D is a step to
+            // the right for who walks with WASD. So before anything else it is up again, as in Exiled Exchange 2.
+            Native.Release(Keys & Keys.KeyCode);
+            if (!IsRepeat()) Pressed?.Invoke();
+        }
         base.WndProc(ref m);
+    }
+
+    private static long lastSeen = long.MinValue / 2;
+
+    /// Whether this press of a hotkey is only the keyboard repeating a key that is held down. After Release, Windows takes each
+    /// repeat for a new press, so it goes by the time: longer than the keyboard waits before it repeats.
+    public static bool IsRepeat()
+    {
+        long before = lastSeen;
+        lastSeen = Environment.TickCount64;
+        return lastSeen - before < (SystemInformation.KeyboardDelay + 1) * 250 + 100;
     }
 
     public void Dispose()

@@ -26,6 +26,10 @@ class Settings
     public bool StashButtons { get; set; } = true;
     public Dictionary<string, int> StashNumbers { get; set; } = [];
 
+    /// Whether the favours of a ritual show their prices, and from which stop of the slider on they get a frame.
+    public bool RitualPrices { get; set; } = true;
+    public int RitualFrom { get; set; } = RitualStops.Usual;
+
     /// The newest version the player has been told about, to say it once.
     public string ToldVersion { get; set; } = "";
     /// Whether the introduction has been shown.

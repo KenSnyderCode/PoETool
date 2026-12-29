@@ -13,7 +13,7 @@ class PricePanel : Form
     private readonly Backdrop backdrop;
     private readonly System.Windows.Forms.Timer animation = new() { Interval = 30 };
     private readonly Stopwatch clock = Stopwatch.StartNew();
-    private bool wasActive, closing, giveBack;
+    private bool wasActive, closing, giveBack, released;
 
     public event Action<string, string>? TravelWanted;
 
@@ -97,9 +97,17 @@ class PricePanel : Form
             else return false;
             return true;
         }
-        if (pressed == Keys.Escape || (pressed & ~Keys.Alt) == (key & ~Keys.Alt)) Close();
+        if (pressed == Keys.Escape) Close();
+        // Not when it is still held from opening this.
+        else if ((pressed & ~Keys.Alt) == (key & ~Keys.Alt)) { if (!Hotkey.IsRepeat() || released) Close(); }
         else if (pressed == Keys.Enter) _ = view.Search();
         return true;
+    }
+
+    protected override void OnKeyUp(KeyEventArgs e)
+    {
+        base.OnKeyUp(e);
+        released |= e.KeyCode == (key & Keys.KeyCode);
     }
 
     protected override void OnKeyPress(KeyPressEventArgs e)

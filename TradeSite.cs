@@ -346,7 +346,7 @@ class RateLimit
 }
 
 /// The game's own pictures of the currencies, from the address the trade site has for them. Each is fetched once and kept.
-class CurrencyPictures(TradeData data, string folder)
+class CurrencyPictures(Dictionary<string, string[]> currencies, string folder)
 {
     private static readonly HttpClient Client = new() { Timeout = TimeSpan.FromSeconds(15) };
     private readonly ConcurrentDictionary<string, Bitmap?> pictures = new();
@@ -354,13 +354,13 @@ class CurrencyPictures(TradeData data, string folder)
     /// Null while there is none; the name has to do then.
     public Bitmap? this[string currency] => pictures.GetValueOrDefault(currency);
 
-    public string Name(string currency) => data.Currencies.TryGetValue(currency, out var known) ? known[0] : currency;
+    public string Name(string currency) => currencies.TryGetValue(currency, out var known) ? known[0] : currency;
 
-    public async Task Load(IEnumerable<string> currencies)
+    public async Task Load(IEnumerable<string> wanted)
     {
-        await Task.WhenAll(currencies.Distinct().Where(c => !pictures.ContainsKey(c)).Select(async currency =>
+        await Task.WhenAll(wanted.Distinct().Where(c => !pictures.ContainsKey(c)).Select(async currency =>
         {
-            if (!data.Currencies.TryGetValue(currency, out var known)) return;
+            if (!currencies.TryGetValue(currency, out var known)) return;
             var path = Path.Combine(folder, currency + ".png");
             try
             {

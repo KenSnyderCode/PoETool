@@ -109,7 +109,7 @@ record StashSpot(StashPlace Place, bool Covered, bool HasText, bool IsMaps)
     }
 
     /// How bright each part of a picture is, with `across` parts beside each other.
-    private static double[] Dots(byte[] pixels, int wide, float left, float top, int across, int down, float scale)
+    public static double[] Dots(byte[] pixels, int wide, float left, float top, int across, int down, float scale)
     {
         var dots = new double[across * down];
         int high = pixels.Length / 4 / wide;
@@ -152,7 +152,7 @@ record StashSpot(StashPlace Place, bool Covered, bool HasText, bool IsMaps)
     }
 
     /// 1 when both go up and down together, however bright or dark they are.
-    private static double Likeness(double[] seen, double[] known)
+    public static double Likeness(double[] seen, double[] known)
     {
         double a = seen.Average(), b = known.Average(), ab = 0, aa = 0, bb = 0;
         for (int i = 0; i < seen.Length; i++)

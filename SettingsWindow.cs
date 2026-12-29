@@ -6,8 +6,8 @@ class SettingsWindow : DarkWindow
 {
     /// The height of the part about travelling.
     private const int Travel = 150;
-    /// And of the line about the stash.
-    private const int Stash = 28;
+    /// And of the lines about the stash and rituals.
+    private const int Stash = 56;
 
     /// The hotkeys, each with its button.
     private readonly List<(Hotkey Hotkey, Button Button)> rows = [];
@@ -88,6 +88,8 @@ class SettingsWindow : DarkWindow
 
         var stash = AddCheck("Search list and buttons at the stash and in shops", 24, 400 + more, 392, settings.StashButtons);
         stash.CheckedChanged += (_, _) => { settings.StashButtons = stash.Checked; settings.Save(); };
+        var ritual = AddCheck("Prices on the favours of a ritual", 24, 428 + more, 392, settings.RitualPrices);
+        ritual.CheckedChanged += (_, _) => { settings.RitualPrices = ritual.Checked; settings.Save(); };
         more += Stash;
         var startup = AddCheck("Start with Windows", 24, 400 + more, 392, Startup.IsOn);
         startup.CheckedChanged += (_, _) => Startup.Set(startup.Checked);

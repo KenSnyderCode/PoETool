@@ -53,7 +53,7 @@ class FilterUpdater(Settings settings)
     /// Fetches newer prices and filters when it is time, then writes the filters. True when one changed.
     public async Task<bool> Update()
     {
-        if (!IsOn) return false;
+        if (!IsOn && !settings.RitualPrices) return false;
         using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
         http.DefaultRequestHeaders.UserAgent.ParseAdd("PoETool/1.0");
         if (DateTimeOffset.UtcNow - NewestPrices().Date > MaxPriceAge && DateTime.UtcNow - priceTry > Retry)
@@ -61,6 +61,7 @@ class FilterUpdater(Settings settings)
             priceTry = DateTime.UtcNow;
             await Try(() => FetchPrices(http));
         }
+        if (!IsOn) return false;
         if (DateTime.UtcNow - versionTry > VersionCheck)
         {
             versionTry = DateTime.UtcNow;
