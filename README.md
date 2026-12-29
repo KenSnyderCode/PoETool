@@ -53,7 +53,7 @@ in that window, out of sight, and presses the site's own "Travel to Hideout" but
 because the item is sold or you are signed out, it shows you the page. GGG does not officially offer this to tools, and it happens with
 your account, so use it at your own risk; without it, "Go to seller" leaves the last click to you.
 
-**Search in the stash.** Click in the game's own "Highlight Items" box and a list opens beside it with what people often look
+**Search in the stash and in shops.** Click in the game's own search box, at your stash, a vendor or another player's shop, and a list opens beside it with what people often look
 for: movement speed, life, resistances, rarity of items found and more, item level, corrupted or not, and waystones. A
 click turns one on, and items have to match everything that is on. Click a number to type another, or turn the mouse wheel on
 it. The list fills in the search box with regular expressions; clearing that box turns them off, and a click elsewhere closes the list.
@@ -92,7 +92,7 @@ The game drops a filter completely over one bad line, so every filter is checked
 - Prices are poe.ninja's. A GitHub Action in KenSnyderCode/PoETool runs `tools/build_prices.py` once a day and every
   copy of PoETool fetches the result; `data/prices.json` is what it starts with
 
-It takes one picture of the screen per Alt press and does all its attempts on that picture. To see whether the stash is
+It takes one picture of the screen per Alt press and does all its attempts on that picture. To see whether the stash or a shop is
 open it looks at a few small parts of the screen a few times a second. It sends the game only two things: its own copy
 keys, Ctrl+C, once per press of the hotkey (and once more with Alt if the text came without the modifiers' details), which
 puts the item's text on the clipboard and in the link to Craft of Exile; and, for a click on a search for the stash, the

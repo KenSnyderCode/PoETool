@@ -122,14 +122,14 @@ static class PriceTest
         {
             using var picture = Load(path);
             var (spot, score, tiers) = StashSpot.Look(picture);
-            lines.Add($"{Path.GetFileName(path)} {score:0.00} {(spot.Open ? "open" : "-")}{(spot.IsMaps ? " maps" : "")}{(spot.Covered ? " covered" : "")}{(spot.HasText ? " text" : "")}, {tiers} tiers");
+            lines.Add($"{Path.GetFileName(path)} {score:0.00} {(spot.Open ? spot.Place.ToString().ToLowerInvariant() : "-")}{(spot.IsMaps ? " maps" : "")}{(spot.Covered ? " covered" : "")}{(spot.HasText ? " text" : "")}, {tiers} tiers");
             if (!spot.Open || !spot.IsMaps && drawn >= 3) continue;
             drawn++;
             var shown = StashSearch.Terms();
             foreach (var t in shown) t.On = t.Id is "rarity" or "mods" or "life" or "clean";
             if (drawn > 1) shown.First(t => t.Id == "mods").Set(8);
             float scale = TooltipSpot.Scale(picture.Height);
-            foreach (StashPanel view in spot.IsMaps ? new StashPanel[] { new StashBarView(shown, picture.Size, font), new StashListView(shown, picture.Size, font) } : [new StashListView(shown, picture.Size, font)])
+            foreach (StashPanel view in spot.IsMaps ? new StashPanel[] { new StashBarView(shown, picture.Size, font), new StashListView(shown, picture.Size, font, false) } : [new StashListView(shown, picture.Size, font, spot.Place == StashPlace.Shop)])
                 using (view)
                 {
                     view.Draw(0, out _).Dispose();

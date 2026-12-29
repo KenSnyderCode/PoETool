@@ -183,45 +183,52 @@ class StashBarView : StashPanel
     }
 }
 
-/// The list that opens beside the game's search box when the player clicks in it: what people search their stash for.
+/// The list that opens when the player clicks in the game's search box: what people search for. At the stash it is beside
+/// the box; at a shop it is narrow, and fits between the shop and the inventory.
 class StashListView : StashPanel
 {
-    private const float Left = 890, Arrow = 14, Wide = 650, Bottom = 1300, BoxMiddle = 1193;
-    private const float Row = 30, Heading = 36, Edge = 12, Foot = 34, Column = (Wide - Arrow) / 2;
+    private const float Arrow = 14, Row = 30, Heading = 36, Edge = 12, Foot = 34;
+    /// From the middle of a shop to its side.
+    private const float ShopSide = 466;
 
-    private readonly float high;
+    private readonly bool shop;
+    private readonly float high, left, wide, bottom, boxMiddle, column;
 
     /// Such as that a search is too long.
     public string Message = "";
 
-    public StashListView(List<StashTerm> terms, Size game, string font) : base(terms, game, font)
+    public StashListView(List<StashTerm> terms, Size game, string font, bool shop) : base(terms, game, font)
     {
-        PanelWidth = Wide;
-        high = Edge + Math.Max(HighOf(StashGroup.Gear), HighOf(StashGroup.Items) + HighOf(StashGroup.Waystones)) + Foot + 6;
+        this.shop = shop;
+        (left, wide, bottom, boxMiddle) = shop ? (StashSpot.ShopMiddle(game) + ShopSide, 362, 1262, 1178) : (890, 650, 1300, 1193);
+        column = (wide - Arrow) / (shop ? 1 : 2);
+        PanelWidth = wide;
+        float gear = HighOf(StashGroup.Gear), others = HighOf(StashGroup.Items) + HighOf(StashGroup.Waystones);
+        high = Edge + (shop ? gear + others : Math.Max(gear, others)) + Foot + 6;
         float HighOf(StashGroup group) => Heading + Row * terms.Count(t => t.Group == group);
     }
 
-    public override Rectangle Place => Scaled(Left, Bottom - high, Wide, high);
+    public override Rectangle Place => Scaled(left, bottom - high, wide, high);
 
     protected override void Compose(Graphics g)
     {
-        float tip = BoxMiddle - (Bottom - high);
-        using (var back = new SolidBrush(Color.FromArgb(240, 0, 0, 0))) g.FillRectangle(back, Arrow, 0, Wide - Arrow, high);
+        float tip = boxMiddle - (bottom - high);
+        using (var back = new SolidBrush(Color.FromArgb(240, 0, 0, 0))) g.FillRectangle(back, Arrow, 0, wide - Arrow, high);
         using (var edge = new SolidBrush(Rgb(0x6b5630)))
         {
-            g.FillRectangle(edge, Arrow, 0, Wide - Arrow, 2);
-            g.FillRectangle(edge, Arrow, high - 2, Wide - Arrow, 2);
+            g.FillRectangle(edge, Arrow, 0, wide - Arrow, 2);
+            g.FillRectangle(edge, Arrow, high - 2, wide - Arrow, 2);
             g.FillPolygon(edge, [new PointF(0, tip), new(Arrow, tip - 12), new(Arrow, tip + 12)]);
         }
-        DrawGroup(g, "Gear", StashGroup.Gear, Arrow, Edge);
-        float y = DrawGroup(g, "Any item", StashGroup.Items, Arrow + Column, Edge);
-        DrawGroup(g, "Waystones", StashGroup.Waystones, Arrow + Column, y);
-        Fading(g, new(Arrow + Column - 0.5f, Edge + 10, 1, high - Edge - Foot - 20), Rgb(0x6b5630), 90);
+        float y = DrawGroup(g, "Gear", StashGroup.Gear, Arrow, Edge), second = shop ? Arrow : Arrow + column;
+        y = DrawGroup(g, "Any item", StashGroup.Items, second, shop ? y : Edge);
+        DrawGroup(g, "Waystones", StashGroup.Waystones, second, y);
+        if (!shop) Fading(g, new(Arrow + column - 0.5f, Edge + 10, 1, high - Edge - Foot - 20), Rgb(0x6b5630), 90);
 
         float middle = high - Foot / 2 - 2;
-        var clear = new RectangleF(Wide - 120, high - Foot, 110, Foot - 4);
-        Fading(g, new(Arrow, high - Foot - 4, Wide - Arrow, 1.5f), Line, 0);
-        Text(g, Message != "" ? Message : "Items have to match everything that is on", 17, Message != "" ? Problem : Hint, Arrow + 22, middle);
+        var clear = new RectangleF(wide - (shop ? 84 : 120), high - Foot, shop ? 74 : 110, Foot - 4);
+        Fading(g, new(Arrow, high - Foot - 4, wide - Arrow, 1.5f), Line, 0);
+        Text(g, Message != "" ? Message : shop ? "Items have to match all" : "Items have to match everything that is on", 17, Message != "" ? Problem : Hint, Arrow + 22, middle);
         bool any = Terms.Any(t => t.On);
         Text(g, "Clear", 19, any ? Hover == "clear" ? Gold : Pale : Rgb(0x4d483f), clear.X + (clear.Width - Width(g, "Clear", 19)) / 2, middle);
         if (any) Spots.Add(new(clear, Clear, Id: "clear"));
@@ -229,19 +236,19 @@ class StashListView : StashPanel
 
     private float DrawGroup(Graphics g, string title, StashGroup group, float left, float y)
     {
-        Text(g, title, 20, Rgb(0xd8c79a), left + (Column - Width(g, title, 20)) / 2, y + 13);
-        Fading(g, new(left + 20, y + 28, Column - 40, 1.5f), LineBright, 0);
+        Text(g, title, 20, Rgb(0xd8c79a), left + (column - Width(g, title, 20)) / 2, y + 13);
+        Fading(g, new(left + 20, y + 28, column - 40, 1.5f), LineBright, 0);
         y += Heading;
         foreach (var term in Terms.Where(t => t.Group == group))
         {
-            var area = new RectangleF(left + 6, y, Column - 12, Row);
+            var area = new RectangleF(left + 6, y, column - 12, Row);
             bool over = Hover == term.Id || Hover == NumberOf(term);
             if (term.On || over) Glow(g, area.X, area.Y, area.Width, area.Height, term.On ? 90 : 48);
             DrawDiamond(g, left + 26, y + Row / 2, 6, term.On);
             float end = Text(g, term.Name, 18, term.On ? Rgb(0xffe9b8) : over ? Rgb(0xd8c79a) : Pale, left + 42, y + Row / 2);
             var note = term.Note(term.Least);
             if (note != "") Text(g, note, 13, Hint, end + 8, y + Row / 2 + 2);
-            float centre = left + Column - 46;
+            float centre = left + column - 46;
             AddSpots(term, area, new(centre - 34, y, 68, Row));
             if (term.HasNumber) DrawNumber(g, term, 19, term.On ? Gold : Rgb(0x8a8272), centre, y + Row / 2, 60);
             y += Row;

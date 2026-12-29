@@ -2,16 +2,21 @@ using System.Diagnostics;
 
 namespace PoETool;
 
-/// Searches in the open stash with a click: buttons under the tab for waystones, and a list that opens when the player
-/// clicks in the game's search box. Both fill in that box. The game keeps the keyboard, except while a number is typed.
+/// Searches in the open stash or a shop with a click: buttons under the stash tab for waystones, and a list that opens when
+/// the player clicks in the game's search box. Both fill in that box. The game keeps the keyboard, except while a number is typed.
 class StashHelper : IDisposable
 {
     /// How often it looks for the stash, in milliseconds: seldom while it is closed, so playing costs nothing.
     private const int Seldom = 300, Often = 80;
     /// How long after a search the box may still look empty.
     private const int Settle = 1200;
+    /// For how long the mouse can slip off the list.
+    private const int Slip = 400;
     /// The game's search box without its cross, all of it, and where the items are. For a game 1440 pixels high.
-    private static readonly RectangleF Box = new(547, 1174, 281, 40), WholeBox = new(300, 1170, 570, 48), Items = new(0, 370, 885, 645);
+    private RectangleF Box => place == StashPlace.Shop ? new(ShopMiddle - 180, 1156, 318, 46) : new(547, 1174, 281, 40);
+    private RectangleF WholeBox => place == StashPlace.Shop ? new(ShopMiddle - 190, 1150, 380, 58) : new(300, 1170, 570, 48);
+    private RectangleF Items => place == StashPlace.Shop ? new(ShopMiddle - 460, 290, 920, 850) : new(0, 370, 885, 645);
+    private float ShopMiddle => StashSpot.ShopMiddle(game.Size);
 
     private readonly Settings settings;
     private readonly string font;
@@ -22,8 +27,9 @@ class StashHelper : IDisposable
     private readonly StashWindow bar = new(), list = new();
     private Rectangle game;
     private nint gameWindow;
-    private long lookAt, searchedAt;
-    private bool open, maps, listWanted, held, looking, sending, again, unsent, disposed;
+    private long lookAt, searchedAt, leftAt;
+    private StashPlace place;
+    private bool open, maps, listWanted, visited, held, looking, sending, again, unsent, disposed;
 
     public StashHelper(Settings settings, string font, Action<string> say)
     {
@@ -48,9 +54,10 @@ class StashHelper : IDisposable
             if (disposed || sending || Native.IsInFront(bar.Handle) || Native.IsInFront(list.Handle)) return;
             // While that ran the game may have gone to the back.
             if (Native.GameArea() != now || !spot.Open) { Away(); return; }
-            if (!open || now != game) Begin(now);
+            if (!open || now != game || spot.Place != place) Begin(now, spot.Place);
             // The tooltip of an item can lie over the tiers, so while the mouse is on the items the tab stays what it was.
-            if (spot.IsMaps || !IsMouseIn(Items)) maps = spot.IsMaps;
+            // And nobody changes the tab with the mouse on our own buttons.
+            if (spot.IsMaps || !IsMouseIn(Items) && !bar.HasMouse && !list.HasMouse) maps = spot.IsMaps;
             // Cleared in the game itself.
             if (!spot.HasText && !soon.Enabled && clock.ElapsedMilliseconds > searchedAt + Settle && terms.Any(t => t.On))
             {
@@ -68,13 +75,12 @@ class StashHelper : IDisposable
         }
     }
 
-    private void Begin(Rectangle now)
+    private void Begin(Rectangle now, StashPlace at)
     {
-        if (now.Size != game.Size || bar.View is null)
-        {
-            bar.Use(Prepared(new StashBarView(terms, now.Size, font), bar));
-            list.Use(Prepared(new StashListView(terms, now.Size, font), list));
-        }
+        Away();
+        if (now.Size != game.Size || bar.View is null) bar.Use(Prepared(new StashBarView(terms, now.Size, font), bar));
+        if (now.Size != game.Size || at != place || list.View is null) list.Use(Prepared(new StashListView(terms, now.Size, font, at == StashPlace.Shop), list));
+        place = at;
         (game, gameWindow, open, held) = (now, Native.FrontWindow, true, Native.LeftHeld);
         (bar.Game, list.Game) = (now.Location, now.Location);
     }
@@ -95,14 +101,16 @@ class StashHelper : IDisposable
         list.Show(false);
     }
 
-    /// The list opens with a click in the search box. It goes when the player clicks anywhere else or goes on to the items.
+    /// The list opens with a click in the search box. It goes when the player clicks anywhere else, or was on it and goes back
+    /// to the items. On the way to it the mouse may cross them, as in a shop.
     private void FollowMouse()
     {
         bool down = Native.LeftHeld, pressed = down && !held;
         held = down;
         bool before = listWanted;
-        if (pressed && IsMouseIn(Box)) { listWanted = true; Tell(""); }
-        else if (IsMouseIn(Items) || pressed && !IsMouseIn(WholeBox) && !list.HasMouse && !bar.HasMouse) listWanted = false;
+        if (pressed && IsMouseIn(Box)) { (listWanted, visited) = (true, false); Tell(""); }
+        else if (list.HasMouse) (visited, leftAt) = (true, clock.ElapsedMilliseconds);
+        else if (visited && IsMouseIn(Items) && clock.ElapsedMilliseconds > leftAt + Slip || pressed && !IsMouseIn(WholeBox) && !list.HasMouse && !bar.HasMouse) listWanted = false;
         if (listWanted != before) list.Show(listWanted);
     }
 
@@ -133,7 +141,7 @@ class StashHelper : IDisposable
             if (StashSearch.Text(terms).Length > StashSearch.Longest)
             {
                 because.On = false;
-                Tell("That is too long for the game's search box");
+                Tell("Too long for the game's search");
                 listWanted = true;
                 list.Show(true);
                 // What it had been before is still in the game's box.

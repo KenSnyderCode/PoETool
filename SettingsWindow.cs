@@ -86,7 +86,7 @@ class SettingsWindow : DarkWindow
         more += Travel;
         AddLine(24, 388 + more, 392);
 
-        var stash = AddCheck("Search buttons and list at the open stash", 24, 400 + more, 392, settings.StashButtons);
+        var stash = AddCheck("Search list and buttons at the stash and in shops", 24, 400 + more, 392, settings.StashButtons);
         stash.CheckedChanged += (_, _) => { settings.StashButtons = stash.Checked; settings.Save(); };
         more += Stash;
         var startup = AddCheck("Start with Windows", 24, 400 + more, 392, Startup.IsOn);
