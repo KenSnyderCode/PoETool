@@ -70,6 +70,12 @@ static class PriceTest
                 File.WriteAllLines(Path.Combine(drawn, "ritual.txt"), Ritual(Data(), home, rituals, drawn, font));
                 return 0;
 
+            // PoETool --runes folder out: the prices drawn beside the rewards for runeshapes in each picture. Out is a folder.
+            case ["--runes", var books, var priced]:
+                Directory.CreateDirectory(priced);
+                File.WriteAllLines(Path.Combine(priced, "runes.txt"), Runes(Data(), books, priced, font));
+                return 0;
+
             // PoETool --hotkey out.txt: what a game that reads the keys themselves sees of a hotkey that is held. With F23, which nobody has.
             case ["--hotkey", var held]:
                 File.WriteAllLines(held, HotkeyTest.Run());
@@ -181,7 +187,7 @@ static class PriceTest
                 return board.Look(RitualSpot.Pixels(grid), grid.Width, found.Corner.X - around.X, found.Corner.Y - around.Y, scale);
             }
             var tags = new RitualTagsView(picture.Size, logos, font, prices) { From = RitualStops.Exalted(RitualStops.Usual, prices.Divine) };
-            using var slider = new RitualSliderView(picture.Size, logos, font, found.Corner.X / scale + RitualSpot.Across * RitualSpot.Cell / 2, RitualStops.Usual);
+            using var slider = new PriceSliderView(picture.Size, logos, font, new(found.Corner.X / scale + RitualSpot.Across * RitualSpot.Cell / 2, 1212), RitualStops.Usual);
             // As on the screen, with the prices over the game.
             Bitmap Shown(Bitmap game)
             {
@@ -234,6 +240,58 @@ static class PriceTest
             for (int i = 0; i < 4; i++) using (var next = Shown(rerolled)) Look(next);
             Check("finds them two cells further after a reroll", Now() == all && board.Shown.All(i => i.Cells.X >= 2));
             tags.Dispose();
+        }
+        return lines;
+    }
+
+    private static List<string> Runes(TradeData data, string shots, string output, string font)
+    {
+        var lines = new List<string>();
+        var logos = new CurrencyPictures(data.Currencies, Path.Combine(Installation.Home, "currency"));
+        logos.Load(Rates.Names).GetAwaiter().GetResult();
+        var prices = FilterUpdater.NewestPrices();
+        void Check(string what, bool good) => lines.Add((good ? "ok     " : "WRONG  ") + what);
+        foreach (var path in Directory.GetFiles(shots, "*.png").Order())
+        {
+            using var picture = Load(path);
+            var spot = RuneSpot.Find(picture.Size, part => picture.Clone(part, PixelFormat.Format32bppPArgb));
+            lines.Add($"{Path.GetFileName(path)} {(spot is { } s ? $"runeshapes {s.Score:0.00} at {s.Corner.X:0},{s.Corner.Y:0}" : "-")}");
+            if (spot is not { } found) continue;
+            float scale = TooltipSpot.Scale(picture.Height);
+            var board = new RuneBoard();
+            bool Look(Bitmap screen)
+            {
+                using var names = screen.Clone(RuneSpot.NamesIn(found.Corner, scale), PixelFormat.Format32bppPArgb);
+                return board.Look(names, scale, () => prices);
+            }
+            string Now() => string.Join(", ", board.Rewards.Select(r => $"{r.Count}x {r.Name}"));
+            Look(picture);
+            var clock = Stopwatch.StartNew();
+            Look(picture);
+            lines.Add($"    read in {clock.ElapsedMilliseconds} ms");
+            lines.AddRange(board.Rewards.Select(r => $"    {r.Middle:0} {r.Count}x {r.Name}: {r.Whole:0.##} ex"));
+            var all = Now();
+            // With a frame around every one, the worst for reading it again.
+            foreach (int stop in new[] { 1, RitualStops.Usual })
+            {
+                using var screen = (Bitmap)picture.Clone();
+                using var tags = new RuneTagsView(picture.Size, logos, font, prices) { Rewards = board.Rewards, From = stop == 1 ? 0 : RitualStops.Exalted(stop, prices.Divine) };
+                using var slider = new PriceSliderView(picture.Size, logos, font, new(found.Corner.X / scale + RuneSpot.SliderTop.X, found.Corner.Y / scale + RuneSpot.SliderTop.Y), stop);
+                using (var g = Graphics.FromImage(screen))
+                {
+                    using var shown = tags.Draw(0, out _);
+                    g.DrawImage(shown, new Rectangle(Point.Round(found.Corner), shown.Size));
+                    using var bar = slider.Draw(0, out var corner);
+                    g.DrawImage(bar, new Rectangle(corner, bar.Size));
+                }
+                Look(screen);
+                Look(screen);
+                Check("reads the same with our frames around it", Now() == all);
+                clock.Restart();
+                for (int i = 0; i < 10; i++) Look(screen);
+                lines.Add($"    a look after that takes {clock.ElapsedMilliseconds / 10.0:0.0} ms");
+                screen.Save(Path.Combine(output, Path.GetFileName(path)));
+            }
         }
         return lines;
     }

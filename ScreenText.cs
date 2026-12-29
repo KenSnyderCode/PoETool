@@ -27,7 +27,7 @@ class Row(List<Word> words)
 /// Pixels darker than Background become white, those brighter by Ramp become black, and those in
 /// between grey. A small Ramp is close to pure black and white (binarization).
 /// Background 0 means: work out the best split for this piece of the picture (Otsu's method).
-record Cleanup(string Name, int Background, int Ramp, bool BlueOnly = false)
+record Cleanup(string Name, int Background, int Ramp, bool BlueOnly = false, bool DarkText = false)
 {
     // The game dims the art to about 70 of 255, and its text is 150 or brighter.
     public static readonly Cleanup Normal = new("normal", 85, 70);
@@ -39,6 +39,8 @@ record Cleanup(string Name, int Background, int Ramp, bool BlueOnly = false)
     public static readonly Cleanup Blue = new("blue", 90, 90, true);
     public static readonly Cleanup Binary = new("binary", 125, 8);
     public static readonly Cleanup Auto = new("auto", 0, 8);
+    /// For ink on paper, as in the book of runeshapes.
+    public static readonly Cleanup Paper = new("paper", 125, 70, DarkText: true);
     public static readonly Cleanup Gentle = new("gentle", 40, 180);
 }
 
@@ -145,7 +147,7 @@ static class ScreenText
     /// Turns colour pixels into one grey value each.
     private static byte[] Apply(Cleanup cleanup, byte[] bgra)
     {
-        int Light(int i) => cleanup.BlueOnly ? bgra[i] : Math.Max(bgra[i], Math.Max(bgra[i + 1], bgra[i + 2]));
+        int Light(int i) => cleanup.DarkText ? 255 - bgra[i + 2] : cleanup.BlueOnly ? bgra[i] : Math.Max(bgra[i], Math.Max(bgra[i + 1], bgra[i + 2]));
         int background = cleanup.Background;
         if (background == 0)
         {

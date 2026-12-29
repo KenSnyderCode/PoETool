@@ -42,22 +42,52 @@ static class RitualStops
     public static double Exalted(int stop, double divine) => stop <= 0 ? double.MaxValue : All[stop].Amount * (All[stop].Currency == "divine" ? divine : 1);
 }
 
-/// The price on each item of a ritual, and a bright frame around the ones that are worth it.
-class RitualTagsView(Size game, CurrencyPictures logos, string font, Prices prices) : PanelView(game, logos, font)
+/// Prices over one of the game's windows, and a bright frame around what is worth it.
+abstract class PriceTagsView(Size game, CurrencyPictures logos, string font, Prices prices) : PanelView(game, logos, font)
 {
-    private const float High = 22, Cell = RitualSpot.Cell;
-    private static readonly Color Bright = Rgb(0x6ff2dc), Ink = Rgb(0xf3e6c4), Faint = Rgb(0x8f897c);
-    private readonly Rates rates = Rates.From(prices);
-    private readonly Dictionary<string, RitualPrice?> found = [];
+    protected static readonly Color Bright = Rgb(0x6ff2dc), Ink = Rgb(0xf3e6c4), Faint = Rgb(0x8f897c);
+    protected readonly Prices Prices = prices;
+    protected readonly Rates Rates = Rates.From(prices);
 
-    public List<RitualItem> Items = [];
     /// Worth a frame from this many exalted.
     public double From;
 
     public override bool IsMoving => false;
     public override Task Search() => Task.CompletedTask;
 
-    public RitualPrice? PriceOf(RitualItem item) => found.TryGetValue(item.Names[0], out var known) ? known : found[item.Names[0]] = RitualPrice.Of(item, prices);
+    /// In the middle of a dark strip.
+    protected void DrawPrice(Graphics g, RectangleF strip, double exalted, bool varies, bool good)
+    {
+        var money = Worth(exalted, Rates);
+        money = money with { Amount = money.Amount >= 10 ? Math.Round(money.Amount) : Math.Round(money.Amount, 1, MidpointRounding.AwayFromZero) is > 0 and var some ? some : 0.1 };
+        var ink = good ? Ink : Faint;
+        object[] pieces = [(money, ink, 19f), .. varies ? new object[] { ("+", ink, 19f) } : []];
+        float wide = pieces.Sum(p => Measure(g, p)), room = strip.Width - 2;
+        // A long price on a small item.
+        if (wide > room) { pieces = [.. pieces.Select(p => p is (Money m, Color c, float s) ? (object)(m, c, s * room / wide) : p)]; wide = pieces.Sum(p => Measure(g, p)); }
+        using (var back = new SolidBrush(Color.FromArgb(215, 0, 0, 0))) g.FillRectangle(back, strip);
+        float x = strip.X + (strip.Width - wide) / 2;
+        foreach (var piece in pieces) x = Piece(g, piece, x, strip.Y + strip.Height / 2, c => c, good ? 255 : 130);
+    }
+
+    protected static void DrawFrame(Graphics g, RectangleF area)
+    {
+        using var soft = new Pen(Color.FromArgb(90, Bright), 5);
+        using var line = new Pen(Bright, 2);
+        g.DrawRectangle(soft, area.X + 2.5f, area.Y + 2.5f, area.Width - 5, area.Height - 5);
+        g.DrawRectangle(line, area.X + 1.5f, area.Y + 1.5f, area.Width - 3, area.Height - 3);
+    }
+}
+
+/// The price on each item of a ritual, and a bright frame around the ones that are worth it.
+class RitualTagsView(Size game, CurrencyPictures logos, string font, Prices prices) : PriceTagsView(game, logos, font, prices)
+{
+    private const float High = 22, Cell = RitualSpot.Cell;
+    private readonly Dictionary<string, RitualPrice?> found = [];
+
+    public List<RitualItem> Items = [];
+
+    public RitualPrice? PriceOf(RitualItem item) => found.TryGetValue(item.Names[0], out var known) ? known : found[item.Names[0]] = RitualPrice.Of(item, Prices);
 
     public override Bitmap Draw(double time, out Point corner)
     {
@@ -70,55 +100,31 @@ class RitualTagsView(Size game, CurrencyPictures logos, string font, Prices pric
             if (PriceOf(item) is not { } price) continue;
             var area = new RectangleF(item.Cells.X * Cell, item.Cells.Y * Cell, item.Cells.Width * Cell, item.Cells.Height * Cell);
             bool good = price.Most >= From;
-            DrawPrice(g, area, price, good);
+            DrawPrice(g, new(area.X + 2, area.Bottom - High - 2, area.Width - 4, High), price.Least, price.Varies, good);
             if (good) DrawFrame(g, area);
         }
         return picture;
     }
-
-    private void DrawPrice(Graphics g, RectangleF area, RitualPrice price, bool good)
-    {
-        var money = Worth(price.Least, rates);
-        money = money with { Amount = money.Amount >= 10 ? Math.Round(money.Amount) : Math.Round(money.Amount, 1, MidpointRounding.AwayFromZero) is > 0 and var some ? some : 0.1 };
-        var ink = good ? Ink : Faint;
-        object[] pieces = [(money, ink, 19f), .. price.Varies ? new object[] { ("+", ink, 19f) } : []];
-        float wide = pieces.Sum(p => Measure(g, p)), room = area.Width - 6;
-        // A long price on a small item.
-        if (wide > room) { pieces = [.. pieces.Select(p => p is (Money m, Color c, float s) ? (object)(m, c, s * room / wide) : p)]; wide = pieces.Sum(p => Measure(g, p)); }
-        var strip = new RectangleF(area.X + 2, area.Bottom - High - 2, area.Width - 4, High);
-        using (var back = new SolidBrush(Color.FromArgb(215, 0, 0, 0))) g.FillRectangle(back, strip);
-        float x = area.X + (area.Width - wide) / 2;
-        foreach (var piece in pieces) x = Piece(g, piece, x, strip.Y + High / 2, c => c, good ? 255 : 130);
-    }
-
-    private static void DrawFrame(Graphics g, RectangleF area)
-    {
-        using var soft = new Pen(Color.FromArgb(90, Bright), 5);
-        using var line = new Pen(Bright, 2);
-        g.DrawRectangle(soft, area.X + 2.5f, area.Y + 2.5f, area.Width - 5, area.Height - 5);
-        g.DrawRectangle(line, area.X + 1.5f, area.Y + 1.5f, area.Width - 3, area.Height - 3);
-    }
 }
 
-/// The slider under the window of the ritual.
-class RitualSliderView : PanelView
+/// The slider for what is worth a frame.
+class PriceSliderView : PanelView
 {
     private const float Wide = 320, High = 76, Edge = 34, TrackAt = 53;
-    private readonly float left;
+    private readonly PointF at;
 
     public int Stop { get; private set; }
     public bool Held;
     /// Another stop was chosen.
     public event Action<int>? Moved;
 
-    /// `middle` is that of the ritual's window.
-    public RitualSliderView(Size game, CurrencyPictures logos, string font, float middle, int stop) : base(game, logos, font)
+    /// `top` is the middle of its upper side.
+    public PriceSliderView(Size game, CurrencyPictures logos, string font, PointF top, int stop) : base(game, logos, font)
     {
-        (left, Stop, PanelWidth) = (middle - Wide / 2, Math.Clamp(stop, 0, RitualStops.Last), Wide);
+        (at, Stop, PanelWidth) = (new(top.X - Wide / 2, top.Y), Math.Clamp(stop, 0, RitualStops.Last), Wide);
     }
 
-    private const float Top = 1212;
-    public Rectangle Place => new((int)(left * Scale), (int)(Top * Scale), (int)MathF.Ceiling(Wide * Scale), (int)MathF.Ceiling(High * Scale));
+    public Rectangle Place => new((int)(at.X * Scale), (int)(at.Y * Scale), (int)MathF.Ceiling(Wide * Scale), (int)MathF.Ceiling(High * Scale));
     public override bool IsMoving => false;
     public override Task Search() => Task.CompletedTask;
 

@@ -88,7 +88,7 @@ class SettingsWindow : DarkWindow
 
         var stash = AddCheck("Search list and buttons at the stash and in shops", 24, 400 + more, 392, settings.StashButtons);
         stash.CheckedChanged += (_, _) => { settings.StashButtons = stash.Checked; settings.Save(); };
-        var ritual = AddCheck("Prices on the favours of a ritual", 24, 428 + more, 392, settings.RitualPrices);
+        var ritual = AddCheck("Prices at rituals and on runeshape combinations", 24, 428 + more, 392, settings.RitualPrices);
         ritual.CheckedChanged += (_, _) => { settings.RitualPrices = ritual.Checked; settings.Save(); };
         more += Stash;
         var startup = AddCheck("Start with Windows", 24, 400 + more, 392, Startup.IsOn);
@@ -97,11 +97,10 @@ class SettingsWindow : DarkWindow
         keep.CheckedChanged += (_, _) => { settings.KeepReads = keep.Checked; settings.Save(); };
 
         AddLine(24, 466 + more, 392);
-        version = AddText("", 24, 477 + more, 260, 36, Dim);
+        version = AddText("", 24, 477 + more, 226, 36, Dim);
         version.TextAlign = ContentAlignment.MiddleLeft;
-        update = AddButton("", 294, 477 + more, 122, 36);
-        update.ForeColor = Gold;
-        update.Click += (_, _) => UpdatePressed?.Invoke();
+        update = AddButton("", 256, 477 + more, 160, 36);
+        update.Click += (_, _) => { if (updater.Newer is null) CheckForUpdate(); else UpdatePressed?.Invoke(); };
 
         AddButton("Quit PoETool", 24, 526 + more, 122, 36).Click += (_, _) => QuitPressed?.Invoke();
         AddButton("How it works", 159, 526 + more, 122, 36).Click += (_, _) => IntroPressed?.Invoke();
@@ -125,11 +124,21 @@ class SettingsWindow : DarkWindow
         Bounds = new(Left, screen.Top, Width + SystemInformation.VerticalScrollBarWidth, screen.Height);
     }
 
-    public void ShowUpdate()
+    /// `result` is what a check found when there is nothing newer.
+    public void ShowUpdate(string result = "")
     {
-        (version.Text, version.ForeColor) = updater.Newer is { } newer ? ($"Version {newer} is ready, you have {Updater.Current}.", Soft) : ($"Version {Updater.Current}", Dim);
-        update.Visible = updater.Newer is not null;
-        (update.Text, update.Enabled) = updater.Busy ? ("Updating…", false) : ("Update", true);
+        (version.Text, version.ForeColor) = updater.Newer is { } newer ? ($"{newer} is ready (you have {Updater.Current})", Soft) : ($"Version {Updater.Current}{result}", Dim);
+        update.ForeColor = updater.Newer is null ? Soft : Gold;
+        (update.Text, update.Enabled) = updater.Busy ? ("Updating…", false) : (updater.Newer is null ? "Check for updates" : "Update", true);
+    }
+
+    private async void CheckForUpdate()
+    {
+        (update.Text, update.Enabled) = ("Checking…", false);
+        var result = ", the newest";
+        try { await updater.Check(); }
+        catch (Exception) { result = ", could not check now"; } // No internet, or GitHub is busy.
+        if (!IsDisposed) ShowUpdate(result);
     }
 
     public void ShowFilter()

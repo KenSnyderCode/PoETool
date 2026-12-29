@@ -67,6 +67,9 @@ around the ones from the price you set with the slider under the window. It know
 daily price list, so nothing is sent to the game or asked from the trade site. Prices are for one item, also on a stack, and
 `+` means that several items share the picture, so it can be worth more. Rare items show nothing.
 
+**Prices on runeshape combinations.** The rewards in an expedition's book of runeshape combinations get the same: the price
+of the whole reward beside its line, such as of all three for 3x Regal Orb, and the same slider under them.
+
 **Live loot filters.** "Get live filters" in the window adds seven filters to the game's folder, `PoETool 0 Soft`
 to `PoETool 6 Uber Plus Strict`. They are NeverSink's standard filters (the ones FilterBlade starts from) with drops
 moved between their own tiers by market prices; colours and sounds stay. Nobody's own filters are read, changed
@@ -97,13 +100,13 @@ The game drops a filter completely over one bad line, so every filter is checked
 - Prices are poe.ninja's. A GitHub Action in KenSnyderCode/PoETool runs `tools/build_prices.py` once a day and every
   copy of PoETool fetches the result; `data/prices.json` is what it starts with
 
-It takes one picture of the screen per Alt press and does all its attempts on that picture. To see whether the stash, a shop or a ritual is
-open it looks at a few small parts of the screen a few times a second. It sends the game only two things: its own copy
+It takes one picture of the screen per Alt press and does all its attempts on that picture. To see whether the stash, a shop, a ritual or the book of
+runeshapes is open it looks at a few small parts of the screen a few times a second. It sends the game only two things: its own copy
 keys, Ctrl+C, once per press of the hotkey (and once more with Alt if the text came without the modifiers' details), which
 puts the item's text on the clipboard and in the link to Craft of Exile; and, for a click on a search for the stash, the
 keys that fill in the search box (Ctrl+F, Ctrl+A, Ctrl+V, Enter). It does not read the game's memory.
 
-**Updates.** Once a day it looks on GitHub for a newer version. When there is one, the window and the tray menu have an
+**Updates.** Once a day, and when you click **Check for updates**, it looks on GitHub for a newer version. When there is one, the window and the tray menu have an
 **Update** button. Nothing is downloaded until you click it, and you can stay on the version you have. The download
 is checked against the release's checksum, then takes the place of the old version and keeps your settings.
 
@@ -118,7 +121,7 @@ installation beside the real one.
 - Tray icon: double-click for settings, right-click to quit or open the debug folder. With "Keep screenshots"
   ticked, that folder holds full game screenshots of the last 20 reads
 - Names for the price check after a patch: `python tools/build_trade.py`. Tests without the game or the trade site,
-  see `PriceTest.cs`: `--trade`, `--spot`, `--panel`, `--live`, `--limits`, `--travel`, `--stash`, `--ritual`, `--hotkey`
+  see `PriceTest.cs`: `--trade`, `--spot`, `--panel`, `--live`, `--limits`, `--travel`, `--stash`, `--ritual`, `--runes`, `--hotkey`
 - Pictures for the prices at a ritual, after a new league: `python tools/build_pictures.py folder` (needs Pillow)
 - Refresh weights after a patch: `python tools/build_weights.py`, then `run.cmd`
 - Test on a picture: `PoETool.exe --image in.png out.png`

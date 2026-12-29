@@ -109,14 +109,14 @@ record StashSpot(StashPlace Place, bool Covered, bool HasText, bool IsMaps)
     }
 
     /// How bright each part of a picture is, with `across` parts beside each other.
-    public static double[] Dots(byte[] pixels, int wide, float left, float top, int across, int down, float scale)
+    public static double[] Dots(byte[] pixels, int wide, float left, float top, int across, int down, float scale, int dot = Dot)
     {
         var dots = new double[across * down];
         int high = pixels.Length / 4 / wide;
         for (int i = 0; i < dots.Length; i++)
         {
-            int x0 = (int)MathF.Round((left + i % across * Dot) * scale), x1 = Math.Max(x0 + 1, (int)MathF.Round((left + (i % across + 1) * Dot) * scale));
-            int y0 = (int)MathF.Round((top + i / across * Dot) * scale), y1 = Math.Max(y0 + 1, (int)MathF.Round((top + (i / across + 1) * Dot) * scale));
+            int x0 = (int)MathF.Round((left + i % across * dot) * scale), x1 = Math.Max(x0 + 1, (int)MathF.Round((left + (i % across + 1) * dot) * scale));
+            int y0 = (int)MathF.Round((top + i / across * dot) * scale), y1 = Math.Max(y0 + 1, (int)MathF.Round((top + (i / across + 1) * dot) * scale));
             for (int y = Math.Max(0, y0); y < Math.Min(y1, high); y++)
                 for (int x = Math.Max(0, x0); x < Math.Min(x1, wide); x++) dots[i] += pixels[(y * wide + x) * 4] + pixels[(y * wide + x) * 4 + 1] + pixels[(y * wide + x) * 4 + 2];
             dots[i] /= (x1 - x0) * (y1 - y0);

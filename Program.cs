@@ -206,6 +206,7 @@ class App : ApplicationContext
     private readonly TradeBrowser browser = new();
     private readonly StashHelper stash;
     private readonly RitualHelper ritual;
+    private readonly RuneHelper runes;
     /// Every hotkey and what it does, for the settings window.
     private readonly List<(Hotkey Hotkey, string What)> hotkeys = [];
     private readonly Updater updater = new();
@@ -249,7 +250,9 @@ class App : ApplicationContext
         hotkeys.Add((priceKeys, PriceLabel));
         prices = new PriceCheck(AppContext.BaseDirectory, font, settings, browser, Say);
         stash = new StashHelper(settings, font, Say);
-        ritual = new RitualHelper(AppContext.BaseDirectory, font, settings);
+        var logos = new Lazy<CurrencyPictures>(() => new(TradeData.Load(Path.Combine(AppContext.BaseDirectory, "data", "trade.json")).Currencies, Path.Combine(Installation.Home, "currency")));
+        ritual = new RitualHelper(AppContext.BaseDirectory, font, settings, logos);
+        runes = new RuneHelper(font, settings, logos);
         timer.Tick += (_, _) => Tick();
         timer.Start();
         hourly.Tick += (_, _) => { UpdateFilter(); CheckForUpdate(); };
@@ -315,6 +318,7 @@ class App : ApplicationContext
             }
         stash.Follow(game);
         ritual.Follow(game);
+        runes.Follow(game);
         if (!Native.AltHeld || keepClear) game = null;
         if (game is null)
         {
@@ -452,6 +456,7 @@ class App : ApplicationContext
         prices.Dispose();
         stash.Dispose();
         ritual.Dispose();
+        runes.Dispose();
         browser.Dispose();
         tray.Visible = false;
         base.ExitThreadCore();

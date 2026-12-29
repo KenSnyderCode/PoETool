@@ -26,7 +26,7 @@ class Settings
     public bool StashButtons { get; set; } = true;
     public Dictionary<string, int> StashNumbers { get; set; } = [];
 
-    /// Whether the favours of a ritual show their prices, and from which stop of the slider on they get a frame.
+    /// Whether the favours of a ritual and the rewards for runeshapes show their prices, and from which stop of the slider on they get a frame.
     public bool RitualPrices { get; set; } = true;
     public int RitualFrom { get; set; } = RitualStops.Usual;
 
