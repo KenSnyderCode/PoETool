@@ -21,15 +21,20 @@ class Listing
     /// The address of the item's own picture.
     public string? Icon;
     public int Times = 1;
+    /// Null when the site sent something it can't be made from.
+    public OfferCard? Card;
     /// What the site worked out itself, with the names it uses in searches: "ar", "pdps".
     public Dictionary<string, double> Worked = [];
     /// Room for more modifiers: before, after.
     public (int Prefix, int Suffix)? Empty;
+    /// How many modifiers it has, if known.
+    public int? Rolled;
 
     /// What this item has of what a filter asks for. Null when it has none of it.
     public double? ValueFor(TradeFilter f)
     {
         if (TradePreset.Own.TryGetValue(f.Ids[0], out var name)) return Worked.TryGetValue(name, out var known) ? known : null;
+        if (f.Kind == "count") return Rolled;
         if (f.Kind == "empty") return Empty is not { } e ? null : f.Ids[0].Contains("prefix") ? e.Prefix : f.Ids[0].Contains("suffix") ? e.Suffix : e.Prefix + e.Suffix;
         double? Sum(Dictionary<string, double> counts)
         {
@@ -195,24 +200,38 @@ class TradeSite : IDisposable
             ("crit", read.Crit), ("spirit", read.Spirit), ("reload_time", read.Reload), ("pdps", read.Physical * read.AttacksPerSecond), ("edps", read.Elemental * read.AttacksPerSecond) }) Set(name, shown);
         Set("dps", worked.GetValueOrDefault("pdps") + worked.GetValueOrDefault("edps"));
 
+        foreach (var (id, number) in read.MapBonuses) if (number > 0) worked[TradePreset.Own[id]] = number;
+
+        var tiers = Tiers(item, extended);
+        OfferCard? card = null;
+        // Only for looking at, so the price is still good without it.
+        try { card = OfferCard.Read(item, offer); }
+        catch (Exception e) when (e is InvalidOperationException or FormatException or ArgumentException) { }
+
         return new()
         {
-            Amount = price["amount"]?.GetValue<double>() ?? 0, Currency = price["currency"]?.GetValue<string>() ?? "",
+            Card = card, Amount = price["amount"]?.GetValue<double>() ?? 0, Currency = price["currency"]?.GetValue<string>() ?? "",
             Seller = offer["account"]?["name"]?.GetValue<string>() ?? "",
             Since = DateTimeOffset.TryParse(offer["indexed"]?.GetValue<string>(), CultureInfo.InvariantCulture, out var since) ? since : DateTimeOffset.UtcNow,
-            Icon = item["icon"]?.GetValue<string>(), Item = read, Worked = worked, Empty = Room(item, extended, read, like),
+            Icon = item["icon"]?.GetValue<string>(), Item = read, Worked = worked, Empty = Room(tiers, read, like), Rolled = tiers?.Count,
         };
     }
 
-    private static (int, int)? Room(JsonObject item, JsonObject? extended, TradeItem read, TradeItem like)
+    /// Null when the site does not say.
+    private static List<string>? Tiers(JsonObject item, JsonObject? extended)
     {
         // Its tiers are "P3" for the third prefix tier and "S1" for the best suffix. The older form has them in `extended`.
         var tiers = (extended?["mods"] as JsonObject)?.Where(p => p.Key is "explicit" or "fractured" or "desecrated" or "crafted").SelectMany(p => p.Value?.AsArray() ?? []).Select(m => m?["tier"]?.GetValue<string>()).ToList()
             ?? Parts.Where(p => p.Kind is not ("enchant" or "rune" or "implicit")).SelectMany(p => item[p.Part]?.AsArray() ?? []).Where(m => m is JsonObject)
                 .SelectMany(m => m!["mods"]?.AsArray() ?? []).DistinctBy(m => (m?["name"]?.GetValue<string>(), m?["tier"]?.GetValue<string>())).Select(m => m?["tier"]?.GetValue<string>()).ToList();
-        if (tiers.Count == 0 || tiers.Any(string.IsNullOrEmpty)) return null;
-        int each = read.Rarity == "Magic" ? 1 : like.Category == "Jewel" ? 2 : 3;
-        return (Math.Max(0, each - tiers.Count(t => t![0] == 'P')), Math.Max(0, each - tiers.Count(t => t![0] == 'S')));
+        return tiers.Count == 0 || tiers.Any(string.IsNullOrEmpty) ? null : tiers.OfType<string>().ToList();
+    }
+
+    private static (int, int)? Room(List<string>? tiers, TradeItem read, TradeItem like)
+    {
+        if (tiers is null) return null;
+        int each = read.Rarity == "Magic" ? 1 : like.Category == "Jewel" || like.IsTablet ? 2 : 3;
+        return (Math.Max(0, each - tiers.Count(t => t[0] == 'P')), Math.Max(0, each - tiers.Count(t => t[0] == 'S')));
     }
 
     private static List<Listing> Together(List<Listing> offers)

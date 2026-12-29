@@ -40,14 +40,21 @@ partial class TradeItem
 
     /// Listed with the crossbows, but nothing like one.
     public const string Cannon = "Trarthan Cannon";
+    /// What the trade data calls the category of wombgifts.
+    private const string WombgiftKind = "BrequelFruit";
+    /// And of the keys to the two trials of ascendancy, tablets and waystones.
+    private const string TrialKeyKind = "MiscMapItem";
+    public const string TabletKind = "TowerAugment", WaystoneKind = "Map";
 
     public string Rarity = "", Name = "", Base = "", Category = "";
-    public int ItemLevel, Quality, Sockets, UnidentifiedTier;
+    public int ItemLevel, AreaLevel, Quality, Sockets, UnidentifiedTier;
     public bool Unidentified, Corrupted, TwiceCorrupted, Mirrored, Sanctified;
     public double Armour, Evasion, EnergyShield, Ward, Block, Physical, Elemental, Crit, AttacksPerSecond, Reload, Spirit;
     public List<ItemMod> Mods = [];
     /// Such as "Armour", with its whole line.
     public Dictionary<string, string> Properties = [];
+    /// What a waystone adds to its map, by our ids for it, such as "item.map_iir".
+    public Dictionary<string, double> MapBonuses = [];
     /// Modifiers the trade data does not know.
     public List<string> Unknown = [];
 
@@ -55,6 +62,12 @@ partial class TradeItem
     public string[]? Fixed;
 
     public bool IsUnique => Rarity == "Unique";
+    /// Has no modifiers; only which one it is and its item level count.
+    public bool IsWombgift => Category == WombgiftKind;
+    /// Only which one it is and its area level count; how many trials there are follows from that.
+    public bool IsTrialKey => Category == TrialKeyKind;
+    public bool IsTablet => Category == TabletKind;
+    public bool IsWaystone => Category == WaystoneKind;
     public bool IsModifiable => !Corrupted && !Mirrored && !Sanctified;
     public bool IsFractured => Mods.Any(m => m.Kind == "fractured");
     private static readonly Dictionary<string, int> UniqueSockets = new()
@@ -64,7 +77,7 @@ partial class TradeItem
     };
     public int UsualSockets => IsUnique && UniqueSockets.TryGetValue(Name, out int own) ? own : TwoSockets.Contains(Category) ? 2 : Armours.Contains(Category) || Weapons.Contains(Category) ? 1 : 0;
     /// Above this, a higher item level makes no difference; 1 when it never does.
-    public int BestLevel => Category switch { "Wand" or "Staff" => 81, "Jewel" => 1, _ => 82 };
+    public int BestLevel => Category switch { "Wand" or "Staff" => 81, "Jewel" or TrialKeyKind or TabletKind or WaystoneKind => 1, WombgiftKind => 100, _ => 82 };
 
     [GeneratedRegex("^\\{ (?<kind>[^\"—]+?)(?: \"[^\"]*\")?(?: \\(Tier: (?<tier>\\d+)\\))?(?: \\(Rank: \\d+\\))?(?: — (?<rest>.*))? \\}$")]
     private static partial Regex Heading();
@@ -91,6 +104,8 @@ partial class TradeItem
         }
 
         var item = new TradeItem { Rarity = sections[0].FirstOrDefault(l => l.StartsWith("Rarity: "))?[8..] ?? "" };
+        // Whatever rarity the game gives those.
+        if (sections[0].Any(l => data.Bases.GetValueOrDefault(l) is WombgiftKind or TrialKeyKind)) item.Rarity = "Normal";
         if (item.Rarity is not ("Normal" or "Magic" or "Rare" or "Unique")) throw new FormatException("There is no price for this kind of item yet.");
         foreach (var section in sections)
         {
@@ -127,7 +142,7 @@ partial class TradeItem
         return item;
     }
 
-    private static readonly HashSet<string> UniquesOnly = ["Charm", "Flask", "Relic", "TowerAugment"];
+    private static readonly HashSet<string> UniquesOnly = ["Charm", "Flask", "Relic"];
 
     /// An unidentified unique when it turns out to be this one.
     public TradeItem As(UniqueKind unique)
@@ -147,20 +162,38 @@ partial class TradeItem
     public static TradeItem Listed(TradeItem like, IEnumerable<(string Kind, string Text)> mods, TradeData data)
     {
         var item = new TradeItem { Rarity = like.Rarity, Category = like.Category, Base = like.Base };
-        foreach (var (kind, text) in mods) item.ReadLines(new(kind), Plain(text).Split('\n'), data);
+        foreach (var (kind, text) in mods) item.ReadLines(new(kind), [.. Plain(text).Split('\n').Select(l => l.TrimEnd())], data);
         return item;
     }
 
     private static readonly HashSet<string> Shown = ["Armour", "Evasion Rating", "Energy Shield", "Runic Ward", "Block chance", "Critical Hit Chance", "Attacks per Second", "Reload Time", "Spirit"];
+
+    /// What the game and the site call a waystone's numbers, now or before, our id for each, and its name here.
+    /// The site kept its old ids when two of them came to mean something else.
+    private static readonly Dictionary<string, (string Id, string Name)> MapNumbers = new()
+    {
+        ["Waystone Drop Chance"] = ("item.map_bonus", "Waystone Drop Chance"), ["Item Rarity"] = ("item.map_iir", "Item Rarity"),
+        ["Pack Size"] = ("item.map_packsize", "Pack Size"), ["Monster Pack Size"] = ("item.map_packsize", "Pack Size"),
+        ["Monster Rarity"] = ("item.map_rare_monsters", "Monster Rarity"), ["Rare Monsters"] = ("item.map_rare_monsters", "Monster Rarity"),
+        ["Monster Effectiveness"] = ("item.map_magic_monsters", "Monster Effectiveness"), ["Magic Monsters"] = ("item.map_magic_monsters", "Monster Effectiveness"),
+        ["Revives Available"] = ("item.map_revives", "Revives Available"),
+    };
 
     public void ReadProperty(string line)
     {
         int colon = line.IndexOf(": ");
         if (colon < 0) return;
         var value = line[(colon + 2)..];
+        if (IsWaystone && MapNumbers.TryGetValue(line[..colon], out var number))
+        {
+            MapBonuses[number.Id] = First(value);
+            Properties[number.Name] = line.Replace(" (augmented)", "");
+            return;
+        }
         if (Shown.Contains(line[..colon])) Properties[line[..colon]] = line.Replace(" (augmented)", "");
         switch (line[..colon])
         {
+            case "Area Level": AreaLevel = (int)First(value); break;
             case "Item Level": ItemLevel = (int)First(value); break;
             case "Quality" when Armours.Contains(Category) || Weapons.Contains(Category): Quality = (int)First(value); break;
             case "Sockets": Sockets = value.Count(c => c == 'S'); break;

@@ -14,7 +14,8 @@ record Prices(string League, DateTimeOffset Date, double Divine, Dictionary<stri
 record Move(string Item, string Group, string From, string To, double Value);
 
 /// Re-sorts a FilterBlade (NeverSink) filter by today's prices. Only the item lists of its price tiers change:
-/// an item moves to the tier that fits its price and takes on that tier's colours and sound.
+/// an item moves to the tier that fits its price and takes on that tier's colours and sound, and a stack that is worth
+/// more than one of it gets the tier for the whole stack.
 static partial class LootFilter
 {
     /// First line of every filter made here; a file without it is somebody else's.
@@ -36,12 +37,15 @@ static partial class LootFilter
         public bool Changed;
     }
 
-    /// The new filter text and what moved. Uniques worth less than uniquesFrom exalted are hidden; 0 leaves that to the filter.
+    /// The new filter text and what moved. Drops worth `best` divines get the best look and sound. Uniques worth less than uniquesFrom exalted are hidden; 0 leaves that to the filter.
     /// Throws InvalidDataException when the filter has no price tiers.
-    public static (string Text, List<Move> Moves) Build(string source, string sourceName, Prices prices, int uniquesFrom = 0)
+    public static (string Text, List<Move> Moves) Build(string source, string sourceName, Prices prices, double best, int uniquesFrom = 0)
     {
         var lines = source.Split('\n').Select(l => l.TrimEnd('\r')).ToList();
         ShowBases(lines, prices.Bases ?? []);
+        var looks = CurrencyLooks(lines);
+        bool verisium = prices.Items.TryGetValue(Verisium, out var each) && each[1] >= FewTrades;
+        UseUsualLooks(lines, looks, verisium);
         int length = lines.Count;
         var groups = ReadTiers(lines).GroupBy(t => t.Group).ToList();
         if (!groups.Any(g => g.Key == "currency"))
@@ -49,16 +53,21 @@ static partial class LootFilter
 
         // Early in a league a divine is worth few exalted, so each step also has a floor in exalted.
         double divine = prices.Divine;
-        double top = Math.Max(divine * 0.3, 10), high = Math.Max(divine * 0.033, 5);
-        double[] steps = [top, high, Math.Max(divine * 0.011, 3), 2, 1];
+        double top = Math.Max(divine * best, 10);
+        // The next two looks follow the best one. The last two steps decide what shows at all, so they stay.
+        double[] steps = [top, Math.Max(top * 0.11, 5), Math.Max(top * 0.037, 3), 2, 1];
 
         var moves = new List<Move>();
         foreach (var group in groups)
         {
             var tiers = group.ToDictionary(t => t.Name);
-            if (group.Key == "uniques") SortUniques(tiers, prices, top, high, uniquesFrom, moves);
+            if (group.Key == "uniques") SortUniques(tiers, prices, top, uniquesFrom, moves);
             else SortItems(tiers, prices, steps, moves);
         }
+
+        var loudest = TopBlock(lines, "currency");
+        // Made from the blocks as they are now, before any of them is switched off for want of items.
+        var stacks = groups.Where(g => g.Key != "uniques" && !g.Key.StartsWith("gems")).Select(g => ShowStacks(lines, [.. g], prices, steps, moves)).ToList();
 
         foreach (var tier in groups.SelectMany(g => g).Where(t => t.Changed))
         {
@@ -70,6 +79,9 @@ static partial class LootFilter
         }
         if (uniquesFrom > 0) HideCheapUniques(lines);
         if (lines.Count != length) throw new InvalidDataException("The new loot filter did not pass its check, so the last one stays.");
+        foreach (var (at, blocks) in stacks.OrderByDescending(s => s.At)) lines.InsertRange(at, blocks);
+        SortSplinters(lines, loudest, prices, steps, moves);
+        if (verisium) SortVerisium(lines, looks, each![0], steps, moves);
         Check(source, lines);
         string[] header =
         [
@@ -173,7 +185,8 @@ static partial class LootFilter
                 continue;
             }
             if (!prices.Items.TryGetValue(item, out var price) || price[1] < FewTrades) continue;
-            int step = Array.FindIndex(steps, s => price[0] >= s);
+            // A Divine Orb is always among the best, also when its own price is a little under the rate used here.
+            int step = item == "Divine Orb" ? 0 : Array.FindIndex(steps, s => price[0] >= s);
             if (step < 0)
             {
                 if (cheap.Count > 0 && !cheap.Contains(from.Name)) Put(item, from, tiers[cheap[0] == "e" || !cheap.Contains("exhide") ? cheap[0] : "exhide"], price[0], moves);
@@ -185,24 +198,156 @@ static partial class LootFilter
         }
     }
 
+    /// The block for a group's most valuable drops, with the loudest sound, as if it was on. Null when the group has none.
+    /// FilterBlade switches it off where it has nothing for it, as with catalysts and essences.
+    private static List<string>? TopBlock(List<string> lines, string group)
+    {
+        int at = lines.FindIndex(l => AnyHead().Match(l) is { Success: true } head && head.Groups[1].Value == group);
+        if (at < 0) return null;
+        int end = at + 1;
+        while (end < lines.Count && (lines[end].StartsWith('\t') || lines[end].StartsWith("#\t"))) end++;
+        return [.. lines[at..end].Select(l => l.TrimStart('#'))];
+    }
+
+    /// How many have to be in a stack; few numbers, as each is a block of its own. Larger stacks don't drop.
+    private static readonly int[] StackSizes = [2, 3, 4, 5, 6, 8, 10, 15, 20, 30, 50];
+
+    /// The blocks for stacks of one group's items, best first, and where they go: before the group, as the game takes
+    /// the first block that fits.
+    private static (int At, List<string> Blocks) ShowStacks(List<string> lines, List<Tier> tiers, Prices prices, double[] steps, List<Move> moves)
+    {
+        var ladder = Ladder.Where(n => tiers.Any(t => t.Name == n)).ToList();
+        var items = Listed(tiers.ToDictionary(t => t.Name));
+        var blocks = new List<string>();
+        var done = new Dictionary<string, int>();
+        var looks = ladder.Select(n => tiers.First(t => t.Name == n)).Where(t => t.Shown).Select(t => (t.Name, Block: lines[t.First..t.End], Sizes: StackSizes)).ToList();
+        // Without a tier for the best there is no list that a single one could be on, so that goes here as well.
+        if (!ladder.Contains(Ladder[0]) && TopBlock(lines, tiers[0].Group) is { } top) looks.Insert(0, (Ladder[0], top, [1, .. StackSizes]));
+        foreach (var (name, block, some) in looks)
+        {
+            int rank = Array.IndexOf(Ladder, name);
+            var sizes = new SortedDictionary<int, List<string>>();
+            foreach (var (item, from) in items.Where(i => !Ladder.Contains(i.From.Name) || Array.IndexOf(Ladder, i.From.Name) > rank))
+            {
+                if (!prices.Items.TryGetValue(item, out var price) || price[1] < FewTrades) continue;
+                int size = some.FirstOrDefault(n => n * price[0] >= steps[rank]);
+                // A better block has them already.
+                if (size == 0 || (done.TryGetValue(item, out int had) && had <= size)) continue;
+                done[item] = size;
+                if (!sizes.TryGetValue(size, out var list)) sizes[size] = list = [];
+                list.Add(item);
+                moves.Add(new Move($"{size}+ {item}", from.Group, from.Name + (from.Shown ? "" : " (hidden)"), name, price[0] * size));
+            }
+            foreach (var (size, names) in sizes) blocks.AddRange(ForStack(block, size, names));
+        }
+        return (tiers.Min(t => t.First), blocks);
+    }
+
+    /// A copy of a block, for these items in stacks of at least this size.
+    private static IEnumerable<string> ForStack(List<string> block, int size, IEnumerable<string> items)
+    {
+        yield return $"{block[0]} stack{size}";
+        yield return $"\tStackSize >= {size}";
+        yield return "\tBaseType == " + string.Join(" ", items.Order(StringComparer.Ordinal).Select(i => $"\"{i}\""));
+        foreach (var line in block.Skip(1).Where(l => !l.TrimStart().StartsWith("StackSize ") && !l.TrimStart().StartsWith("BaseType "))) yield return line;
+        yield return "";
+    }
+
+    private const string Verisium = "Verisium";
+
+    /// How the filter shows ordinary currency, by tier: the colours, sound, beam and icon.
+    private static Dictionary<string, (bool Shown, List<string> Look)> CurrencyLooks(List<string> lines)
+    {
+        var looks = new Dictionary<string, (bool, List<string>)>();
+        for (int i = 0; i < lines.Count; i++)
+            if (BlockHead().Match(lines[i]) is { Success: true } head && head.Groups[2].Value == "currency")
+                looks.TryAdd(head.Groups[3].Value, (head.Groups[1].Value == "Show", lines.Skip(i + 1).TakeWhile(l => l.StartsWith('\t')).Where(l => LookLine().IsMatch(l)).ToList()));
+        return looks;
+    }
+
+    /// NeverSink shows the things of a new league in blue. Here they look and sound like any currency of the same worth.
+    /// With `verisium`, stacks of it that are worth something get blocks of their own, so what is left is quiet.
+    private static void UseUsualLooks(List<string> lines, Dictionary<string, (bool Shown, List<string> Look)> looks, bool verisium)
+    {
+        for (int i = 0; i < lines.Count; i++)
+        {
+            if (LeagueHead().Match(lines[i]) is not { Success: true } head) continue;
+            var tier = verisium && head.Groups[1].Value == "verisium" ? "e" : head.Groups[2].Value;
+            // A hidden tier has no sound to take over; the lowest never has.
+            if (!looks.TryGetValue(tier, out var usual) || (!usual.Shown && tier != "e")) continue;
+            int end = i + 1;
+            while (end < lines.Count && lines[end].StartsWith('\t')) end++;
+            var block = lines[(i + 1)..end].Where(l => !LookLine().IsMatch(l)).Concat(usual.Look).ToList();
+            lines.RemoveRange(i + 1, end - i - 1);
+            lines.InsertRange(i + 1, block);
+        }
+    }
+
+    /// Verisium drops in stacks of any size, so its blocks go by what the whole stack is worth.
+    private static void SortVerisium(List<string> lines, Dictionary<string, (bool Shown, List<string> Look)> looks, double price, double[] steps, List<Move> moves)
+    {
+        int at = lines.FindIndex(l => BlockHead().Match(l) is { Success: true } head && head.Groups[2].Value == "verisium");
+        if (at < 0) return;
+        var blocks = new List<string>();
+        for (int rank = 0; rank < Ladder.Length; rank++)
+        {
+            if (!looks.TryGetValue(Ladder[rank], out var usual) || !usual.Shown) continue;
+            int size = Math.Max(1, (int)Math.Ceiling(steps[rank] / price));
+            // The largest number in NeverSink's own filters; nobody knows if the game takes a larger one, and no such stack drops.
+            if (size > 5000) continue;
+            blocks.AddRange(ForStack([$"Show # $type->verisium $tier->{Ladder[rank]}", .. usual.Look], size, [Verisium]));
+            moves.Add(new Move($"{size}+ {Verisium}", "verisium", "by size", Ladder[rank], size * price));
+        }
+        lines.InsertRange(at, blocks);
+    }
+
+    /// Splinters have blocks by stack size already, with the same sizes for all of them whatever they are worth. Even the
+    /// first is not the filter's best look, so stacks worth that get `best`.
+    private static void SortSplinters(List<string> lines, List<string>? best, Prices prices, double[] steps, List<Move> moves)
+    {
+        for (int i = lines.Count - 1; i >= 0; i--)
+        {
+            var head = BlockHead().Match(lines[i]);
+            // "t1" is the best; the last one, for any number, has no size.
+            if (!head.Success || head.Groups[2].Value != "currency->splinter" || Array.IndexOf(["t1", "t2", "t3", "t4"], head.Groups[3].Value) is var step && step < 0) continue;
+            int end = lines.FindIndex(i, string.IsNullOrWhiteSpace);
+            var block = lines[i..end];
+            if (block.Find(l => l.StartsWith("\tStackSize >= ")) is not { } old || block.Find(l => l.StartsWith("\tBaseType == \"")) is not { } list) continue;
+            int usual = int.Parse(old.Split(' ')[^1]);
+            var items = Quoted().Matches(list).Select(m => m.Groups[1].Value).ToList();
+            bool Known(string item) => prices.Items.TryGetValue(item, out var price) && price[1] >= FewTrades;
+            List<string> Sorted(List<string> look, string name, int rank, IEnumerable<string> some)
+            {
+                var sizes = some.GroupBy(item => Known(item) ? Math.Max(1, (int)Math.Ceiling(steps[rank] / prices.Items[item][0])) : usual).OrderBy(g => g.Key).ToList();
+                foreach (var g in sizes) moves.AddRange(g.Where(Known).Select(item => new Move($"{g.Key}+ {item}", "currency->splinter", $"{usual}+", name, g.Key * prices.Items[item][0])));
+                return [.. sizes.SelectMany(g => ForStack(look, g.Key, g))];
+            }
+            lines.RemoveRange(i, end - i + 1);
+            lines.InsertRange(i, Sorted(block, head.Groups[3].Value, step + 1, items));
+            if (step == 0 && best is not null) lines.InsertRange(i, Sorted(best, Ladder[0], 0, items.Where(Known)));
+        }
+    }
+
     /// The filter only sees a unique's base, not which unique it is. So a base is judged by the worst unique it
     /// can be, and when only some are valuable it goes to the "might be good" tier with its calmer sound.
-    private static void SortUniques(Dictionary<string, Tier> tiers, Prices prices, double top, double high, int uniquesFrom, List<Move> moves)
+    private static void SortUniques(Dictionary<string, Tier> tiers, Prices prices, double top, int uniquesFrom, List<Move> moves)
     {
+        // The same in every filter: the strictest one hides uniques below `high`.
+        double high = Math.Max(prices.Divine * 0.033, 5), jackpot = Math.Max(prices.Divine * 3, 100);
         foreach (var (item, from) in Listed(tiers))
         {
             if (!prices.Uniques.TryGetValue(item, out var uniques)) continue;
             var sure = uniques.Where(u => u[2].GetInt32() >= FewListings).Select(u => u[1].GetDouble()).ToList();
             if (sure.Count == 0) continue;
-            double worst = sure.Min(), best = sure.Max();
+            double worst = sure.Min(), most = sure.Max();
             bool tooCheap = uniques.Max(u => u[1].GetDouble()) < uniquesFrom;
-            var to = tooCheap ? "hideable" : worst >= top ? "t1" : best >= top * 10 ? "multispecialhigh" : worst >= high ? "t2" : best >= high ? "multispecial"
+            var to = tooCheap ? "hideable" : worst >= top ? "t1" : most >= jackpot ? "multispecialhigh" : worst >= high ? "t2" : most >= high ? "multispecial"
                 // Uniques nobody wants are still listed for an exalted.
-                : best >= 1.5 || uniquesFrom > 0 ? "t3" : "hideable";
+                : most >= 1.5 || uniquesFrom > 0 ? "t3" : "hideable";
             // Boss drops keep their own look when they are not worth more than that.
             if (!tooCheap && from.Name == "t3boss" && to is ("t3" or "hideable")) continue;
             if (to == "multispecialhigh" && !tiers.ContainsKey(to)) to = "multispecial";
-            if (tiers.TryGetValue(to, out var tier)) Put(item, from, tier, best, moves);
+            if (tiers.TryGetValue(to, out var tier)) Put(item, from, tier, most, moves);
         }
     }
 
@@ -219,6 +364,9 @@ static partial class LootFilter
     }
 
     [GeneratedRegex(@"^(Show|Hide)\b.*\$type->(\S+) \$tier->(\S+)")] private static partial Regex BlockHead();
+    [GeneratedRegex(@"^#?Show\b.*\$type->(\S+) \$tier->s !apex_stier$")] private static partial Regex AnyHead();
+    [GeneratedRegex(@"^Show\b.*\$type->(\S+) \$tier->\S+ !xeno_([a-e])$")] private static partial Regex LeagueHead();
+    [GeneratedRegex(@"^\t(Set|Play|Minimap|CustomAlertSound|DisableDropSound|EnableDropSound)")] private static partial Regex LookLine();
     [GeneratedRegex(@"^#Show\b.*\$type->endgame->normalcraft->economy \$tier->(\S+)")] private static partial Regex BaseHead();
     [GeneratedRegex(@"^\s+(#|Class |BaseType == |Rarity Unique|Set|Play|Minimap|CustomAlertSound|DisableDropSound|EnableDropSound)")] private static partial Regex PlainLine();
     [GeneratedRegex("\"([^\"]+)\"")] private static partial Regex Quoted();

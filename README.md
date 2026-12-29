@@ -35,7 +35,8 @@ double-click the tray icon or start PoETool again to get it back.
 
 **Ctrl+D** over an item checks its price, in a window over the game. Pick the modifiers that matter and click Search
 to see what others ask for similar items on the official trade site. For an unidentified unique, pick which one it could
-be from the pictures. Currency and other stackable things show their poe.ninja price at once. It searches only when
+be from the pictures. Point at an offer to see the whole item beside the list, with its tiers. Tablets are compared by their uses left and modifiers, waystones by tier; tick a waystone's bonuses to
+search for those as well. Keys to the trials go by area level. Currency and other stackable things show their poe.ninja price at once. It searches only when
 you click, keeps to the trade site's limits, and buys nothing. Like other price checkers it uses the addresses behind the
 trade site, which GGG does not officially offer to tools; turn the hotkey off if you would rather not.
 
@@ -49,8 +50,13 @@ The game drops a filter completely over one bad line, so every filter is checked
 
 - The standard filters come with the program (`data/filters`, MIT licence). Once a day it checks NeverSink's GitHub
   for a newer release and gets that
+- The best sound and colours start higher in stricter filters: at 0.1 divine in Soft, then 0.2, 0.3, 0.5, 0.75, and 1 in Uber
+  Strict and Uber Plus Strict. The next two looks follow. A Divine Orb always gets the best
 - An Exalted Orb always shows, in the lowest tier. Things worth less go to the filter's cheap tier, which the
   strict versions hide and the soft ones show
+- What a new league drops looks and sounds like any other currency of the same worth, instead of NeverSink's blue
+- A stack counts for what all of it is worth, so ten cheap things can get the sound of one dear one, and show where one
+  of them is hidden
 - A unique's base can hide several uniques. If all are valuable it gets the top tiers; if only some are (Heavy
   Belt can be Headhunter), it gets FilterBlade's calmer "might be good" sound and blue star
 - "Hide uniques worth less than" (off at first) is for people who don't want to list cheap uniques one by one. A base
@@ -109,7 +115,7 @@ recognition and clean-up, `Weights.cs` matching and chances, `Overlay.cs` drawin
 `Updater.cs` newer versions,
 the price check: `PriceCheck.cs` from hotkey to window, `TradeItem.cs` and `TradeData.cs` read the copied item,
 `FilterMaker.cs` and `TradeFilters.cs` what to search for, `TooltipSpot.cs` finds the lines on the screen,
-`TradeSite.cs` searches, `PriceView.cs` draws, `GoodsView.cs` has the prices of currency, `PanelView.cs` what both
+`TradeSite.cs` searches, `PriceView.cs` draws, `OfferCard.cs` shows a whole offer, `GoodsView.cs` has the prices of currency, `PanelView.cs` what both
 look like, `PricePanel.cs` is the window,
 `DarkWindow.cs` the look of both windows, `Startup.cs` starting with Windows.
 

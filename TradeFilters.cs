@@ -65,11 +65,11 @@ partial class TradePreset
     public required string Name;
     public required TradeItem Item;
     public List<TradeFilter> Filters = [];
-    private TradeTerm? kindOnly, level, quality, sockets, plain, rarity, tier;
+    private TradeTerm? kindOnly, level, quality, sockets, plain, rarity, tier, area;
     /// Whether this looks for the very base, to craft on.
     private bool exact;
 
-    public IEnumerable<TradeTerm> Terms => new[] { kindOnly, rarity, level, quality, sockets, tier, plain }.OfType<TradeTerm>();
+    public IEnumerable<TradeTerm> Terms => new[] { kindOnly, rarity, area, level, quality, sockets, tier, plain }.OfType<TradeTerm>();
 
     private static readonly Dictionary<string, (string Id, string Name)> Kinds = new()
     {
@@ -89,9 +89,9 @@ partial class TradePreset
     {
         var exactly = new TradePreset { Name = "This base", Item = item, exact = true };
         exactly.AddTerms();
-        exactly.Filters = new FilterMaker(item, data, 2).Exact();
+        exactly.Filters = new FilterMaker(item, data, item.IsTablet || item.IsWaystone ? 10 : 2).Exact();
         if (item.IsUnique) exactly.Name = SameUnique;
-        if (item.Unidentified || item.Rarity == "Normal") return [exactly];
+        if (item.Unidentified || item.Rarity == "Normal" || !item.IsUnique && ByName(item)) return [exactly];
 
         var similar = new TradePreset { Name = item.IsUnique ? SameUnique : "Similar items", Item = item };
         similar.AddTerms();
@@ -102,20 +102,29 @@ partial class TradePreset
         return finished || !worthCrafting ? [similar] : [similar, exactly];
     }
 
+    /// These are not compared with others of their kind.
+    private static bool ByName(TradeItem item) => item.IsWombgift || item.IsTrialKey || item.IsTablet || item.IsWaystone;
+
     public const string SameUnique = "This unique";
 
     private void AddTerms()
     {
-        if (!Item.IsUnique) kindOnly = new($"Any {Kinds[Item.Category].Name}", Item.Base) { IsOn = !exact && Item.Base != TradeItem.Cannon };
+        if (!Item.IsUnique && !ByName(Item)) kindOnly = new($"Any {Kinds[Item.Category].Name}", Item.Base) { IsOn = !exact && Item.Base != TradeItem.Cannon };
         if (!Item.IsUnique && Item.BestLevel > 1 && Item.ItemLevel > 0)
             level = new("") { Number = Math.Min(Item.ItemLevel, Item.BestLevel), Wording = n => $"Item level {n}+", IsOn = exact };
+        if (Item.IsTrialKey)
+        {
+            if (Item.AreaLevel > 0) area = new("") { Number = Item.AreaLevel, Wording = n => $"Area level {n}+" };
+            return;
+        }
         if (Item.Quality > 20) quality = new("") { Number = Item.Quality, Wording = n => $"Quality {n}%+", IsOn = Item.Rarity != "Rare" };
         if (Item.UsualSockets > 0 && Item.Sockets > 0)
             sockets = new("") { Number = Item.Sockets, Wording = n => $"{n}+ sockets", IsOn = Item.Sockets > Item.UsualSockets || Item.Corrupted };
         if (Item.Unidentified) tier = Item.UnidentifiedTier > 0
             ? new("") { Number = Item.UnidentifiedTier, Wording = n => $"Unidentified tier {n}+", IsOn = Item.UnidentifiedTier >= 5 } : new("Unidentified") { IsOn = Item.IsUnique };
-        if (!Item.Corrupted) plain = new("Not corrupted");
-        if (MagicJewel || (exact && Item.Rarity is "Magic" or "Normal")) rarity = new(Item.Rarity);
+        // Many waystones are corrupted for more on them, and they are used up all the same.
+        if (!Item.Corrupted) plain = new("Not corrupted") { IsOn = !Item.IsWaystone };
+        if (MagicJewel || (exact && !Item.IsWombgift && (Item.Rarity == "Normal" || Item.Rarity == "Magic" && !ByName(Item)))) rarity = new(Item.Rarity);
     }
 
     private bool MagicJewel => Item.Rarity == "Magic" && Item.Category == "Jewel";
@@ -136,21 +145,22 @@ partial class TradePreset
         if (Item.IsUnique && Item.Name != Item.Base) query["name"] = Item.Name;
         if (kindOnly is { IsOn: true }) Set("type_filters", "category", "option", Kinds[Item.Category].Id); else query["type"] = Item.Base;
         if (Item.IsUnique && Item.Name == Item.Base) Set("type_filters", "rarity", "option", "unique");
-        if (!Item.IsUnique) Set("type_filters", "rarity", "option", rarity is { IsOn: true } ? Item.Rarity.ToLowerInvariant() : "nonunique");
+        if (!Item.IsUnique && !Item.IsWombgift && !Item.IsTrialKey) Set("type_filters", "rarity", "option", rarity is { IsOn: true } ? Item.Rarity.ToLowerInvariant() : "nonunique");
         if (level is { IsOn: true }) Set("type_filters", "ilvl", "min", level.Number);
         if (quality is { IsOn: true }) Set("type_filters", "quality", "min", quality.Number);
         if (sockets is { IsOn: true }) Set("equipment_filters", "rune_sockets", "min", sockets.Number);
         if (tier is { IsOn: true })
             if (Item.UnidentifiedTier > 0) Set("misc_filters", "unidentified_tier", "min", tier.Number); else Set("misc_filters", "identified", "option", "false");
-        if (!Item.Sanctified)
+        if (area is { IsOn: true }) Set("misc_filters", "area_level", "min", area.Number);
+        if (!Item.Sanctified && !Item.IsTrialKey)
         {
             if (plain is { IsOn: true }) Set("misc_filters", "corrupted", "option", "false");
             if (Item.Corrupted && MagicJewel) Set("misc_filters", "corrupted", "option", "true");
-            if (Item.Corrupted && !Item.TwiceCorrupted) Set("misc_filters", "twice_corrupted", "option", "false");
+            if (Item.Corrupted && !Item.TwiceCorrupted && !Item.IsWaystone) Set("misc_filters", "twice_corrupted", "option", "false");
             if (!Item.IsUnique && (!Item.Corrupted || MagicJewel)) Set("misc_filters", "sanctified", "option", "false");
         }
-        if (exact && !Item.IsFractured) Set("misc_filters", "fractured_item", "option", "false");
-        if (!Item.Mirrored && !Item.IsUnique) Set("misc_filters", "mirrored", "option", "false");
+        if (exact && !Item.IsFractured && !Item.IsTrialKey) Set("misc_filters", "fractured_item", "option", "false");
+        if (!Item.Mirrored && !Item.IsUnique && !Item.IsTrialKey) Set("misc_filters", "mirrored", "option", "false");
 
         JsonArray all = [], groups = [new JsonObject { ["type"] = "and", ["filters"] = all }], none = [];
         foreach (var f in Filters)
@@ -159,8 +169,9 @@ partial class TradePreset
             if (!f.On) continue;
             if (Own.TryGetValue(f.Ids[0], out var name))
             {
-                if (f.Min is { } min) Set("equipment_filters", name, "min", min);
-                if (f.Max is { } max) Set("equipment_filters", name, "max", max);
+                var group = name.StartsWith("map_") ? "map_filters" : "equipment_filters";
+                if (f.Min is { } min) Set(group, name, "min", min);
+                if (f.Max is { } max) Set(group, name, "max", max);
             }
             else if (f.Not) none.Add(One(f, f.Ids[0]));
             else if (f.Kind == "empty") groups.Add(new JsonObject { ["type"] = "count", ["value"] = new JsonObject { ["min"] = 1, ["max"] = 1 }, ["filters"] = new JsonArray(One(f, f.Ids[0])) });
@@ -185,10 +196,12 @@ partial class TradePreset
         return one;
     }
 
-    /// Our ids for what the site keeps with the equipment filters.
+    /// Our ids for what the site keeps with the equipment or the map filters.
     public static readonly Dictionary<string, string> Own = new()
     {
         ["item.armour"] = "ar", ["item.evasion"] = "ev", ["item.shield"] = "es", ["item.ward"] = "ward", ["item.block"] = "block", ["item.dps"] = "dps", ["item.pdps"] = "pdps",
         ["item.edps"] = "edps", ["item.crit"] = "crit", ["item.aps"] = "aps", ["item.spirit"] = "spirit", ["item.reload"] = "reload_time",
+        ["item.map_bonus"] = "map_bonus", ["item.map_iir"] = "map_iir", ["item.map_packsize"] = "map_packsize", ["item.map_rare_monsters"] = "map_rare_monsters",
+        ["item.map_magic_monsters"] = "map_magic_monsters", ["item.map_revives"] = "map_revives",
     };
 }

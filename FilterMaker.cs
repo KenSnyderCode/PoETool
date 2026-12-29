@@ -12,6 +12,7 @@ class FilterMaker(TradeItem item, TradeData data, double range)
     public List<TradeFilter> Exact()
     {
         if (item.IsUnique) return stats.Where(s => s.Kind == "implicit" && s.Stat.Ids.ContainsKey(s.Kind)).Select(s => { var f = Make(s); f.On = true; return f; }).ToList();
+        if (item.IsTablet) stats.RemoveAll(HasUses);
         var kinds = new HashSet<string> { "pseudo", "fractured", "desecrated", "crafted", "enchant", "skill" };
         if (!item.IsFractured) kinds.Add("implicit");
         if (item.Rarity is "Magic" or "Rare") kinds.Add("explicit");
@@ -28,7 +29,14 @@ class FilterMaker(TradeItem item, TradeData data, double range)
                 _ => true,
             };
         }
-        AddEmpty(on: true);
+        if (item.IsTablet || item.IsWaystone)
+        {
+            // Bought to be used, so everything on a tablet counts. Of a waystone it is mostly the numbers at the top.
+            foreach (var f in filters) (f.On, f.Hidden) = (item.IsTablet, item.IsWaystone && f.Kind is not ("enchant" or "desecrated"));
+            if (item.IsTablet) AddUses(); else AddMapNumbers();
+        }
+        if (item.IsTrialKey) foreach (var f in filters) f.On = false;
+        AddEmpty(on: !item.IsTablet);
         AddNoCannon();
         AddRest(s => s);
         return filters;
@@ -50,6 +58,11 @@ class FilterMaker(TradeItem item, TradeData data, double range)
             stats.RemoveAll(s => s.Kind is "fractured" or "desecrated" or "crafted");
             stats.AddRange(item.Totals().Where(s => s.Kind is "fractured" or "desecrated" or "crafted")
                 .Select(s => s with { Sources = s.Sources.Where(x => x.Mod.Kind == s.Kind).ToList() }));
+        }
+        if (item.IsTablet)
+        {
+            stats.RemoveAll(HasUses);
+            AddUses();
         }
         filters.AddRange(stats.Where(s => s.Stat.Ids.ContainsKey(s.Kind)).Select(s => Make(s)));
         // The runes in a unique say little about its price, except where it is about them.
@@ -108,7 +121,7 @@ class FilterMaker(TradeItem item, TradeData data, double range)
 
         double below = percent ?? range;
         if (item.Rarity == "Magic" && !item.IsModifiable || stat.Ref == "Has # Charm Slot") below = 0;
-        else if ((item.IsUnique || item.Rarity == "Magic" && item.Category == "Jewel" || sources.Any(s => s.Mod.Tier == 1 && s.Mod.Kind == "fractured"))
+        else if ((item.IsUnique || item.Rarity == "Magic" && (item.Category == "Jewel" || item.IsTablet) || sources.Any(s => s.Mod.Tier == 1 && s.Mod.Kind == "fractured"))
             && (stat.Better == 1 && r.Value >= r.Max || stat.Better == -1 && r.Value <= r.Min)) below = 0;
         // Lower is better for the trade site's own reload time.
         Limit(f, r, stat.Better, below, stat.Exact ? Decimals.Two : total.Dp ? Decimals.Some : Decimals.None, stat.Inverted);
@@ -341,13 +354,39 @@ class FilterMaker(TradeItem item, TradeData data, double range)
     /// These are in a property already.
     private void Used(HashSet<string> refs) => stats.RemoveAll(s => refs.Contains(s.Stat.Ref));
 
+    // ---- Tablets and waystones.
+
+    /// "Adds Irradiated to a Map, 10 uses remaining" is one modifier.
+    private static bool HasUses(StatTotal s) => s.Kind == "implicit" && s.Stat.Ref.EndsWith("use remaining");
+
+    /// How often a tablet can still be used. What it adds follows from which tablet it is.
+    private void AddUses()
+    {
+        if (item.Totals().FirstOrDefault(HasUses) is not { Total: { } uses } total) return;
+        filters.Add(new()
+        {
+            Ids = data.Pseudo("# uses remaining").Ids["pseudo"], Text = $"{uses.Value} {(uses.Value == 1 ? "use" : "uses")} remaining", Kind = "pseudo", On = true,
+            Value = uses.Value, Min = uses.Value, Sources = total.Sources, Counts = new() { [total.Stat.Ref] = 1 },
+        });
+    }
+
+    private void AddMapNumbers()
+    {
+        foreach (var (id, text) in new[] { ("item.map_bonus", "Waystone Drop Chance #%"), ("item.map_iir", "Item Rarity #%"), ("item.map_packsize", "Pack Size #%"),
+            ("item.map_rare_monsters", "Monster Rarity #%"), ("item.map_magic_monsters", "Monster Effectiveness #%"), ("item.map_revives", "Revives Available #") })
+            if (item.MapBonuses.GetValueOrDefault(id) is > 0 and var value) AddProperty(id, text, (new(value, 0, value), []), false, hidden: id == "item.map_revives");
+        // Six is usual; eight are wanted for themselves.
+        int count = item.Mods.Count(m => m.IsRolled);
+        if (count >= 8) filters.Add(new() { Ids = data.Pseudo("# Modifiers").Ids["pseudo"], Text = $"{count} modifiers", Kind = "count", On = true, Value = count, Min = count });
+    }
+
     // ---- Room for more modifiers.
 
     private void AddEmpty(bool on)
     {
-        if (!item.IsModifiable || item.Rarity is not ("Magic" or "Rare")) return;
+        if (!item.IsModifiable || item.IsWaystone || item.IsTrialKey || item.Rarity is not ("Magic" or "Rare")) return;
         var rolled = item.Mods.Where(m => m.IsRolled).ToList();
-        int each = item.Rarity == "Magic" ? 1 : item.Category == "Jewel" ? 2 : 3;
+        int each = item.Rarity == "Magic" ? 1 : item.Category == "Jewel" || item.IsTablet ? 2 : 3;
         int Allowed(string side) => Math.Max(0, each + (int)filters.Where(f => f.Sources.Any(s => s.Line.Stat.Ref == $"# {side} Modifier allowed")).Sum(f => f.Negated ? -f.Value : f.Value));
         int before = Allowed("Prefix"), after = Allowed("Suffix"), prefixes = rolled.Count(m => m.Side == "prefix"), suffixes = rolled.Count(m => m.Side == "suffix");
         if (prefixes + suffixes == 0 || prefixes + suffixes == before + after) return;

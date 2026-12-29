@@ -8,7 +8,7 @@ namespace PoETool;
 /// The price check as a picture: the item's own tooltip with something to click on its lines, and a strip in the
 /// same style underneath. It knows what is where, but has no window; that is PricePanel.
 /// Sizes are for a Game 1440 pixels high.
-class PriceView : PanelView
+partial class PriceView : PanelView
 {
     private const float Narrowest = 600, RowHeight = 31, ListRow = 42;
     private const int MostRows = 8, FewListed = 10;
@@ -38,7 +38,7 @@ class PriceView : PanelView
     private Stage stage;
     private SearchResult? result;
     private string message = "";
-    private int waiting, first;
+    private int waiting, first, shownRows;
     private CancellationTokenSource? search;
     /// Mostly one place each. Two when a modifier is on the item twice with others in between: the site only knows their sum.
     private readonly Dictionary<TradeFilter, List<(float Top, float Bottom, bool Joined)>> placed = [];
@@ -197,6 +197,8 @@ class PriceView : PanelView
     {
         ["item.armour"] = "Armour", ["item.evasion"] = "Evasion Rating", ["item.shield"] = "Energy Shield", ["item.ward"] = "Runic Ward", ["item.block"] = "Block chance",
         ["item.crit"] = "Critical Hit Chance", ["item.aps"] = "Attacks per Second", ["item.reload"] = "Reload Time", ["item.spirit"] = "Spirit",
+        ["item.map_bonus"] = "Waystone Drop Chance", ["item.map_iir"] = "Item Rarity", ["item.map_packsize"] = "Pack Size", ["item.map_rare_monsters"] = "Monster Rarity",
+        ["item.map_magic_monsters"] = "Monster Effectiveness", ["item.map_revives"] = "Revives Available",
     };
 
     /// A filter goes on the item when no other filter is on its lines, once for lines next to each other. The rest get
@@ -251,7 +253,8 @@ class PriceView : PanelView
         }
         var start = spot is not null ? new PointF(spot.Area.X - tooltipLeft * Scale, spot.Area.Y) : new(mouse.X - picture.Width / 2f, Game.Height * 0.25f);
         corner = new((int)Math.Clamp(start.X, 0, Math.Max(0, Game.Width - picture.Width)), (int)Math.Clamp(start.Y, 0, Math.Max(0, Game.Height - picture.Height)));
-        return picture;
+        shownRows = rows;
+        return WithCard(picture, ref corner);
     }
 
     private float Compose(Graphics g, double time, int rows)
@@ -483,7 +486,7 @@ class PriceView : PanelView
             var (age, ago) = (Age(DateTimeOffset.UtcNow - o.Since), " ago");
             float x = width - 24 - Width(g, age + ago, 20);
             Text(g, ago, 20, Dim(Quiet), Text(g, age, 20, ink, x, middle), middle);
-            Spots.Add(new(new(0, y, width, ListRow), null, steps => first -= steps, stage == Stage.Done ? i : -1));
+            Spots.Add(new(new(0, y, width, ListRow), null, Scroll, stage == Stage.Done ? i : -1));
         }
         if (offers.Count > rows)
         {
@@ -494,26 +497,19 @@ class PriceView : PanelView
 
         if (stage == Stage.Done)
         {
-            if (Pointed is { } over)
-            {
-                var asked = tab.Filters.Where(f => !f.Hidden || showHidden || placed.ContainsKey(f)).SelectMany(f => f.Counts.Keys).ToHashSet();
-                var extra = over.Item.Mods.Where(m => m.IsRolled).SelectMany(m => m.Lines).Where(l => !asked.Contains(l.Stat.Ref)).Select(l => l.Line.Replace('\n', ' '))
-                    .Concat(over.Item.Unknown).ToList();
-                var text = extra.Count > 0 ? string.Join(" · ", extra) : "nothing else";
-                float room = width - 28 - Width(g, "Also has ", 18);
-                if (Width(g, text, 18) > room)
-                {
-                    while (text.Length > 1 && Width(g, text + "…", 18) > room) text = text[..^1];
-                    text += "…";
-                }
-                float x = (width - Width(g, "Also has " + text, 18)) / 2;
-                Text(g, text, 18, On, Text(g, "Also has ", 18, Hint, x, y + 14), y + 14);
-            }
-            else Centred(g, "Point at one to see its rolls on your item", 18, Hint, y + 14);
+            Centred(g, "Point at one to see all of it, and its rolls on your item", 18, Hint, y + 14);
             y += 26;
         }
         g.Restore(before);
         return y;
+    }
+
+    /// The mouse stays where it is, so it is on another offer afterwards.
+    private void Scroll(int steps)
+    {
+        int before = first;
+        first = Math.Clamp(first - steps, 0, Math.Max(0, result!.Offers.Count - shownRows));
+        if (Offer >= 0) Offer += first - before;
     }
 
     private static string Age(TimeSpan age) => age.TotalMinutes < 60 ? $"{Math.Max(1, (int)age.TotalMinutes)} min" : age.TotalHours < 24 ? $"{(int)age.TotalHours} h" : $"{(int)age.TotalDays} d";

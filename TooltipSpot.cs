@@ -26,7 +26,11 @@ record TooltipSpot(Rectangle Area, Dictionary<object, RectangleF> Lines)
         {
             var look = TooltipReader.FirstLook(picture, size, cleanup);
             // With several on the screen, as when comparing, it is the one with this item's words.
-            var best = TooltipReader.Anchors(look).Select(a =>
+            var anchors = TooltipReader.Anchors(look);
+            // The line under the name of these says something else than an item level.
+            var under = item.IsTablet ? "Tablet" : item.IsWaystone ? "Waystone" : item.IsTrialKey ? "Area Level" : null;
+            if (under is not null) anchors.AddRange(look.Where(r => Likeness(r.Text, under) >= 0.85));
+            var best = anchors.Select(a =>
             {
                 var around = look.Where(r => Math.Abs(r.MiddleX - a.MiddleX) < 170 * scale && r.MiddleY > a.MiddleY - 110 * scale && r.MiddleY < a.MiddleY + 700 * scale).Select(r => r.Text).ToList();
                 double words = new[] { item.Name, item.Base }.Concat(wanted.Select(w => w.Text)).Sum(t => around.Select(r => Likeness(r, t)).DefaultIfEmpty().Max() is >= Alike and var s ? s : 0);

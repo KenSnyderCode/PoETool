@@ -86,7 +86,8 @@ static class Program
         if (args is ["--filter", var original, var made, .. var least])
         {
             var prices = Prices.Parse(File.ReadAllText(Path.Combine(home, "data", "prices.json")));
-            var (text, moves) = LootFilter.Build(File.ReadAllText(original), Path.GetFileNameWithoutExtension(original), prices, least is [var from] ? int.Parse(from) : 0);
+            var name = Path.GetFileNameWithoutExtension(original);
+            var (text, moves) = LootFilter.Build(File.ReadAllText(original), name, prices, FilterUpdater.Levels.First(l => l.File == name).Best, least is [var from] ? int.Parse(from) : 0);
             File.WriteAllText(made, text);
             File.WriteAllLines(made + ".txt", moves.OrderBy(m => m.Group).ThenByDescending(m => m.Value)
                 .Select(m => $"{m.Group}: {m.Item}, {m.Value} ex, {m.From} -> {m.To}"));

@@ -43,6 +43,8 @@ abstract class PanelView : IDisposable
     protected readonly float Scale;
     protected readonly List<Spot> Spots = [];
     protected float PanelWidth;
+    /// Where the panel itself is in the picture, in pixels.
+    protected Point Origin;
     protected string? Hover;
     /// Which of the offers the mouse is on; -1 for none.
     protected int Offer = -1;
@@ -92,7 +94,7 @@ abstract class PanelView : IDisposable
     }
 
     protected Spot? At(Point at, Func<Spot, bool>? which = null) =>
-        Spots.LastOrDefault(s => s.Area.Contains(at.X / Scale, at.Y / Scale) && (which is null || which(s)));
+        Spots.LastOrDefault(s => s.Area.Contains((at.X - Origin.X) / Scale, (at.Y - Origin.Y) / Scale) && (which is null || which(s)));
 
     // ---- Pieces of text with the currency's own picture behind a price.
 

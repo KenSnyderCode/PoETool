@@ -6,11 +6,11 @@ namespace PoETool;
 /// NeverSink's standard filters and the newest prices. Only ever writes files that it made itself.
 class FilterUpdater(Settings settings)
 {
-    /// NeverSink's name for each strictness, and what follows "PoETool" in the game.
-    private static readonly (string File, string Name)[] Levels =
+    /// NeverSink's name for each strictness, what follows "PoETool" in the game, and from how many divines a drop gets the best look and sound.
+    public static readonly (string File, string Name, double Best)[] Levels =
     [
-        ("0-SOFT", "0 Soft"), ("1-REGULAR", "1 Regular"), ("2-SEMI-STRICT", "2 Semi-Strict"), ("3-STRICT", "3 Strict"),
-        ("4-VERY-STRICT", "4 Very Strict"), ("5-UBER-STRICT", "5 Uber Strict"), ("6-UBER-PLUS-STRICT", "6 Uber Plus Strict"),
+        ("0-SOFT", "0 Soft", 0.1), ("1-REGULAR", "1 Regular", 0.2), ("2-SEMI-STRICT", "2 Semi-Strict", 0.3), ("3-STRICT", "3 Strict", 0.5),
+        ("4-VERY-STRICT", "4 Very Strict", 0.75), ("5-UBER-STRICT", "5 Uber Strict", 1), ("6-UBER-PLUS-STRICT", "6 Uber Plus Strict", 1),
     ];
     private const string Repository = "NeverSinkDev/NeverSink-Filter-for-PoE2";
     /// The shared price file, made once a day by a GitHub Action.
@@ -92,10 +92,10 @@ class FilterUpdater(Settings settings)
         if (version == File.ReadAllText(Path.Combine(FilterFolder, "version.txt")).Trim()) return;
 
         var texts = new List<(string File, string Text)>();
-        foreach (var (file, _) in Levels)
+        foreach (var (file, _, best) in Levels)
         {
             var text = await http.GetStringAsync($"https://raw.githubusercontent.com/{Repository}/{Uri.EscapeDataString(version)}/{Uri.EscapeDataString($"NeverSink's filter 2 - {file}.filter")}");
-            LootFilter.Build(text, version, NewestPrices()); // Throws when it can't be used.
+            LootFilter.Build(text, version, NewestPrices(), best); // Throws when it can't be used.
             texts.Add((file, text));
         }
         var folder = Directory.CreateDirectory(Path.Combine(Downloaded, "filters")).FullName;
@@ -111,13 +111,13 @@ class FilterUpdater(Settings settings)
             var version = File.ReadAllText(Path.Combine(FilterFolder, "version.txt")).Trim();
             bool changed = false;
             Directory.CreateDirectory(GameFolder);
-            foreach (var (file, name) in Levels)
+            foreach (var (file, name, best) in Levels)
             {
                 var target = Path.Combine(GameFolder, $"PoETool {name}.filter");
                 var now = File.Exists(target) ? File.ReadAllText(target) : null;
                 if (now is not null && !now.StartsWith(LootFilter.Mark))
                     throw new InvalidDataException($"\"PoETool {name}\" in the game's folder was not made by PoETool, so it was left alone. Rename it first.");
-                var (text, _) = LootFilter.Build(File.ReadAllText(Path.Combine(FilterFolder, file + ".filter")), $"NeverSink's {file} {version}", prices,
+                var (text, _) = LootFilter.Build(File.ReadAllText(Path.Combine(FilterFolder, file + ".filter")), $"NeverSink's {file} {version}", prices, best,
                     settings.HideCheapUniques ? settings.UniquesFrom : 0);
                 if (now == text) continue;
                 File.WriteAllText(target + ".new", text);

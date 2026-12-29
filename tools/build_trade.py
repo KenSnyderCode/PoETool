@@ -18,10 +18,12 @@ KINDS = {'pseudo', 'explicit', 'implicit', 'fractured', 'enchant', 'rune', 'dese
 CATEGORIES = {
     'Body Armour', 'Helmet', 'Gloves', 'Boots', 'Shield', 'Focus', 'Buckler', 'Targe', 'CrestShield', 'Quiver', 'Ring', 'Amulet',
     'Belt', 'Jewel', 'Bow', 'Crossbow', 'Warstaff', 'Staff', 'Wand', 'Sceptre', 'Spear', 'Flail', 'Claw', 'Dagger', 'Talisman',
-    'TrapTool', 'One Hand Mace', 'Two Hand Mace', 'One Hand Sword', 'Two Hand Sword', 'One Hand Axe', 'Two Hand Axe',
+    'BrequelFruit', 'TowerAugment', 'Map', 'TrapTool', 'One Hand Mace', 'Two Hand Mace', 'One Hand Sword', 'Two Hand Sword', 'One Hand Axe', 'Two Hand Axe',
 }
 # Only their uniques can be looked up.
-UNIQUES_ONLY = {'Charm', 'Flask', 'Relic', 'TowerAugment'}
+UNIQUES_ONLY = {'Charm', 'Flask', 'Relic'}
+# The keys to the trials; others of their kind are traded by the stack or not at all.
+TRIAL_KEYS = 'MiscMapItem'
 # The dearest three anointment ingredients; an amulet with another one is worth no more for it.
 DEAR_OILS = {'9', '11', '12'}
 
@@ -78,7 +80,8 @@ for item in lines('items.ndjson'):
     if icon: icons.setdefault(item['refName'], icon)
     category = item.get('craftable', {}).get('category')
     if item['namespace'] != 'ITEM': continue
-    if category in CATEGORIES | UNIQUES_ONLY: bases[item['refName']] = category
+    trial = category == TRIAL_KEYS and (item['refName'].endswith(' Barya') or item['refName'] == 'Inscribed Ultimatum')
+    if category in CATEGORIES | UNIQUES_ONLY or trial: bases[item['refName']] = category
     elif category == 'Currency' and 'tradeTag' in item: currencies[item['tradeTag']] = [item['refName'], item['icon']]
 
 # Everything that is traded by the stack: its picture, and which of poe.ninja's lists has it.
