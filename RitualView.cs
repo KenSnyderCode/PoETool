@@ -7,7 +7,8 @@ namespace PoETool;
 /// What an item goes for, in exalted. The two differ when the game has one picture for several items.
 record struct RitualPrice(double Least, double Most)
 {
-    private const string OtherBase = "Runemastered ";
+    /// Better versions of a base, which players make themselves; a ritual only has the usual one.
+    private static readonly string[] Made = ["Runemastered ", "Runeforged "];
 
     /// Null when none of the names has a price.
     public static RitualPrice? Of(RitualItem item, Prices prices)
@@ -17,8 +18,7 @@ record struct RitualPrice(double Least, double Most)
         {
             if (!item.Unique) { if (prices.Items.TryGetValue(name, out var price)) all.Add(price[0]); continue; }
             var bases = prices.Uniques.SelectMany(b => b.Value.Where(u => u[0].GetString() == name).Select(u => (Base: b.Key, Value: u[1].GetDouble()))).ToList();
-            // A better base can only be made from the usual one, so that is not what a ritual has.
-            var usual = bases.Where(b => !b.Base.StartsWith(OtherBase)).ToList();
+            var usual = bases.Where(b => !Made.Any(b.Base.StartsWith)).ToList();
             all.AddRange((usual.Count > 0 ? usual : bases).Select(b => b.Value));
         }
         return all.Count > 0 ? new(all.Min(), all.Max()) : null;
@@ -55,11 +55,14 @@ abstract class PriceTagsView(Size game, CurrencyPictures logos, string font, Pri
     public override bool IsMoving => false;
     public override Task Search() => Task.CompletedTask;
 
+    /// Without more digits than anybody needs.
+    protected static Money Short(Money money) =>
+        money with { Amount = money.Amount >= 10 ? Math.Round(money.Amount) : Math.Round(money.Amount, 1, MidpointRounding.AwayFromZero) is > 0 and var some ? some : 0.1 };
+
     /// In the middle of a dark strip.
     protected void DrawPrice(Graphics g, RectangleF strip, double exalted, bool varies, bool good)
     {
-        var money = Worth(exalted, Rates);
-        money = money with { Amount = money.Amount >= 10 ? Math.Round(money.Amount) : Math.Round(money.Amount, 1, MidpointRounding.AwayFromZero) is > 0 and var some ? some : 0.1 };
+        var money = Short(Worth(exalted, Rates));
         var ink = good ? Ink : Faint;
         object[] pieces = [(money, ink, 19f), .. varies ? new object[] { ("+", ink, 19f) } : []];
         float wide = pieces.Sum(p => Measure(g, p)), room = strip.Width - 2;
@@ -70,10 +73,16 @@ abstract class PriceTagsView(Size game, CurrencyPictures logos, string font, Pri
         foreach (var piece in pieces) x = Piece(g, piece, x, strip.Y + strip.Height / 2, c => c, good ? 255 : 130);
     }
 
-    protected static void DrawFrame(Graphics g, RectangleF area)
+    protected void DrawNoPrice(Graphics g, RectangleF strip)
     {
-        using var soft = new Pen(Color.FromArgb(90, Bright), 5);
-        using var line = new Pen(Bright, 2);
+        using (var back = new SolidBrush(Color.FromArgb(150, 0, 0, 0))) g.FillRectangle(back, strip);
+        Text(g, "no price", 16, Faint, strip.X + (strip.Width - Width(g, "no price", 16)) / 2, strip.Y + strip.Height / 2);
+    }
+
+    protected static void DrawFrame(Graphics g, RectangleF area, Color? colour = null)
+    {
+        using var soft = new Pen(Color.FromArgb(90, colour ?? Bright), 5);
+        using var line = new Pen(colour ?? Bright, 2);
         g.DrawRectangle(soft, area.X + 2.5f, area.Y + 2.5f, area.Width - 5, area.Height - 5);
         g.DrawRectangle(line, area.X + 1.5f, area.Y + 1.5f, area.Width - 3, area.Height - 3);
     }
@@ -87,7 +96,7 @@ class RitualTagsView(Size game, CurrencyPictures logos, string font, Prices pric
 
     public List<RitualItem> Items = [];
 
-    public RitualPrice? PriceOf(RitualItem item) => found.TryGetValue(item.Names[0], out var known) ? known : found[item.Names[0]] = RitualPrice.Of(item, Prices);
+    public RitualPrice? PriceOf(RitualItem item) => found.TryGetValue(string.Join('|', item.Names), out var known) ? known : found[string.Join('|', item.Names)] = RitualPrice.Of(item, Prices);
 
     public override Bitmap Draw(double time, out Point corner)
     {

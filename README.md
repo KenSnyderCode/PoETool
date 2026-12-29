@@ -68,7 +68,10 @@ daily price list, so nothing is sent to the game or asked from the trade site. P
 `+` means that several items share the picture, so it can be worth more. Rare items show nothing.
 
 **Prices on runeshape combinations.** The rewards in an expedition's book of runeshape combinations get the same: the price
-of the whole reward beside its line, such as of all three for 3x Regal Orb, and the same slider under them.
+of the whole reward is written on its line, after the runes, or on a scrap of paper beside it. It gets bolder with its worth: dark from 10 exalted,
+purple from a quarter of a divine, gold from a whole one. A `+` means it is worth at least that, as when the game does not
+say which level a gem has. "No price" means nobody publishes one, as for skills. The prices go away while you scroll and come
+back when the list holds still.
 
 **Live loot filters.** "Get live filters" in the window adds seven filters to the game's folder, `PoETool 0 Soft`
 to `PoETool 6 Uber Plus Strict`. They are NeverSink's standard filters (the ones FilterBlade starts from) with drops

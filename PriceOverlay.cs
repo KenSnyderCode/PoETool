@@ -125,6 +125,8 @@ class GlassWindow : Form
     private bool shown;
     private PanelView? view;
     private Point origin;
+    /// While what it shows moves.
+    private readonly System.Windows.Forms.Timer frames = new() { Interval = 16 };
 
     /// The mouse let go of the slider, or turned its wheel.
     public Action? Released;
@@ -137,6 +139,7 @@ class GlassWindow : Form
         StartPosition = FormStartPosition.Manual;
         Text = "PoETool prices";
         _ = Handle;
+        frames.Tick += (_, _) => Draw();
     }
 
     protected override bool ShowWithoutActivation => true;
@@ -163,7 +166,7 @@ class GlassWindow : Form
     {
         if (show == shown || view is null) return;
         shown = show;
-        if (!show) { Native.ShowWindow(Handle, 0); return; }
+        if (!show) { frames.Stop(); Native.ShowWindow(Handle, 0); return; }
         Draw();
         Native.ShowWindow(Handle, Native.SW_SHOWNOACTIVATE);
         Native.SetWindowPos(Handle, Native.HWND_TOPMOST, 0, 0, 0, 0, Native.SWP_NOSIZE | Native.SWP_NOMOVE | Native.SWP_NOACTIVATE);
@@ -172,6 +175,8 @@ class GlassWindow : Form
     public void Draw()
     {
         if (!shown || IsDisposed) return;
+        // Asked first, so that the last picture is the finished one.
+        frames.Enabled = view!.IsMoving;
         using var picture = view!.Draw(0, out var corner);
         Native.SetLayeredPicture(Handle, picture, new Point(origin.X + corner.X, origin.Y + corner.Y));
     }
@@ -218,7 +223,7 @@ class GlassWindow : Form
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) { shown = false; view?.Dispose(); view = null; }
+        if (disposing) { shown = false; frames.Dispose(); view?.Dispose(); view = null; }
         base.Dispose(disposing);
     }
 }

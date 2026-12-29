@@ -121,17 +121,31 @@ class RitualDots
         return false;
     }
 
-    /// Whether the cell has the gold line above it and at its left of an item that was put off for later.
+    /// Whether nothing in the cell has a colour, but for what is behind the item: the game shows what the player can't afford in grey.
+    public bool IsGrey(int column, int row)
+    {
+        // Two of the three colours are the same everywhere; which two depends on what is behind it.
+        foreach (var (a, b) in new[] { (0, 1), (1, 2), (0, 2) })
+        {
+            float apart = 0;
+            for (int y = 2; y < PerCell - 2; y++)
+                for (int x = 2; x < PerCell - 2; x++) apart += Math.Abs(this[column * PerCell + x, row * PerCell + y, a] - this[column * PerCell + x, row * PerCell + y, b]);
+            if (apart / ((PerCell - 4) * (PerCell - 4)) < 3) return true;
+        }
+        return false;
+    }
+
+    /// Whether the cell has the line above it and at its left of an item that was put off for later: gold, or grey.
     public bool IsMarked(int column, int row)
     {
         float above = 0, beside = 0;
         for (int i = 4; i < 9; i++)
         {
             int x = column * PerCell, y = row * PerCell;
-            above += this[x + i, y, 0] - this[x + i, y, 2];
-            beside += this[x, y + i, 0] - this[x, y + i, 2];
+            above += this[x + i, y, 0];
+            beside += this[x, y + i, 0];
         }
-        return above / 5 > 22 && beside / 5 > 22;
+        return above / 5 > 28 && beside / 5 > 28;
     }
 }
 
@@ -141,6 +155,10 @@ class RitualPictures
     private const int N = RitualDots.PerCell;
     /// On real screens the right picture gets 0.89 or more, and the best wrong one 0.85.
     private const float Alike = 0.88f;
+    /// Without colours some pictures are nearly the same. When the best two are this close it can be either.
+    private const float Doubt = 0.015f;
+    /// The game's tooltip lets a little of what is under it through. So a picture also has to be this strong, against how it is in the open.
+    private const float Clear = 0.45f;
     /// What is behind an item: blue, red for one the character can't use, green under the mouse.
     private static readonly Vector3[] Behind = [new(4, 4, 30), new(43, 3, 3), new(4, 29, 4)];
 
@@ -151,15 +169,15 @@ class RitualPictures
         public readonly int Wide = wide, High = high;
         public readonly List<Kind> Kinds = kinds;
         public readonly bool[] Mask = MaskOf(wide, high, unique, false), MarkedMask = MaskOf(wide, high, unique, true);
-        private float[][]? ready, marked;
+        private readonly (float[] Dots, float Length)[]?[] ready = new (float[], float)[4][];
         /// Every kind on the first background, then on the second and the third.
-        public float[][] Ready(bool isMarked) => isMarked ? marked ??= Make(MarkedMask) : ready ??= Make(Mask);
-        private float[][] Make(bool[] mask) => [.. Behind.SelectMany(behind => Kinds.Select(k =>
+        public (float[] Dots, float Length)[] Ready(bool isMarked, bool grey) => ready[(isMarked ? 1 : 0) + (grey ? 2 : 0)] ??= Make(isMarked ? MarkedMask : Mask, grey);
+        private (float[] Dots, float Length)[] Make(bool[] mask, bool grey) => [.. Behind.SelectMany(behind => Kinds.Select(k =>
         {
             var dots = new float[k.Dots.Length / 4 * 3];
-            for (int i = 0; i < dots.Length; i++) dots[i] = k.Dots[i / 3 * 4 + i % 3] + (1 - k.Dots[i / 3 * 4 + 3] / 255f) * behind[i % 3];
-            Normalise(dots, mask);
-            return dots;
+            float Ink(int dot, int colour) => grey ? 0.7f * (0.299f * k.Dots[dot] + 0.587f * k.Dots[dot + 1] + 0.114f * k.Dots[dot + 2]) : k.Dots[dot + colour];
+            for (int i = 0; i < dots.Length; i++) dots[i] = Ink(i / 3 * 4, i % 3) + (1 - k.Dots[i / 3 * 4 + 3] / 255f) * behind[i % 3];
+            return (dots, Normalise(dots, mask));
         }))];
     }
 
@@ -197,8 +215,8 @@ class RitualPictures
         return mask;
     }
 
-    /// False when it is all one colour.
-    private static bool Normalise(float[] dots, bool[] mask)
+    /// Gives back how strong it was: 0 when it is all one colour.
+    private static float Normalise(float[] dots, bool[] mask)
     {
         int count = 0;
         Vector3 sum = default;
@@ -213,9 +231,9 @@ class RitualPictures
                 length += v * v;
             }
         length = MathF.Sqrt(length);
-        if (length < 1) return false;
+        if (length < 1) return 0;
         for (int i = 0; i < dots.Length; i++) dots[i] /= length;
-        return true;
+        return length;
     }
 
     private static float Product(float[] a, float[] b)
@@ -242,19 +260,24 @@ class RitualPictures
                         for (int x = column; x < column + sheet.Wide; x++) { possible &= free[x, y]; any |= possible && shifted[0].IsFull(x, y); }
                     if (!possible || !any) continue;
                     bool marked = shifted[0].IsMarked(column, row);
-                    var ready = sheet.Ready(marked);
+                    bool grey = true;
+                    for (int y = row; y < row + sheet.High; y++) for (int x = column; x < column + sheet.Wide; x++) grey &= shifted[0].IsGrey(x, y);
+                    // Some things are grey anyway, so then it can be either.
+                    (float[] Dots, float Length)[] ready = grey ? [.. sheet.Ready(marked, false), .. sheet.Ready(marked, true)] : sheet.Ready(marked, false);
                     var likeness = new float[ready.Length];
                     IEnumerable<int> which = Enumerable.Range(0, ready.Length);
                     for (int s = 0; s < shifted.Length; s++)
                     {
-                        if (Cut(shifted[s], column, row, sheet, marked) is not { } seen) break;
-                        foreach (int i in which) likeness[i] = Math.Max(likeness[i], Product(seen, ready[i]));
+                        if (Cut(shifted[s], column, row, sheet, marked) is not var (seen, length)) break;
+                        foreach (int i in which) if (length > Clear * ready[i].Length) likeness[i] = Math.Max(likeness[i], Product(seen, ready[i].Dots));
                         // Only the ones that come close are worth a better look.
                         if (s == 0) which = [.. which.OrderByDescending(i => likeness[i]).Take(Closest).Where(i => likeness[i] > 0.6f)];
                     }
                     int best = Array.IndexOf(likeness, likeness.Max());
                     var kind = sheet.Kinds[best % sheet.Kinds.Count];
-                    if (likeness[best] >= Alike) found.Add(new(kind.Names, kind.Unique, new(column, row, sheet.Wide, sheet.High), likeness[best]));
+                    if (likeness[best] < Alike) continue;
+                    var names = !grey ? kind.Names : [.. kind.Names, .. Enumerable.Range(0, ready.Length).Where(i => likeness[best] - likeness[i] < Doubt).SelectMany(i => sheet.Kinds[i % sheet.Kinds.Count].Names).Except(kind.Names)];
+                    found.Add(new(names, kind.Unique, new(column, row, sheet.Wide, sheet.High), likeness[best]));
                 }
         // A part of a big picture can look like a small one, so the most alike goes first.
         var kept = new List<RitualItem>();
@@ -262,12 +285,12 @@ class RitualPictures
         return kept;
     }
 
-    private static float[]? Cut(RitualDots from, int column, int row, Sheet sheet, bool marked)
+    private static (float[] Dots, float Length)? Cut(RitualDots from, int column, int row, Sheet sheet, bool marked)
     {
         int w = sheet.Wide * N, h = sheet.High * N;
         var dots = new float[w * h * 3];
         for (int y = 0; y < h; y++) Array.Copy(from.Values, ((row * N + y) * RitualDots.Wide + column * N) * 3, dots, y * w * 3, w * 3);
-        return Normalise(dots, marked ? sheet.MarkedMask : sheet.Mask) ? dots : null;
+        return Normalise(dots, marked ? sheet.MarkedMask : sheet.Mask) is > 0 and var length ? (dots, length) : null;
     }
 }
 
@@ -352,6 +375,7 @@ class RitualBoard(RitualPictures pictures)
             aa += (a[i] - ma) * (a[i] - ma);
             bb += (b[i] - mb) * (b[i] - mb);
         }
-        return aa == 0 || bb == 0 ? 0 : ab / Math.Sqrt(aa * bb);
+        // Faint under a tooltip is not the same.
+        return aa < 0.36 * bb || bb == 0 ? 0 : ab / Math.Sqrt(aa * bb);
     }
 }

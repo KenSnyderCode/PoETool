@@ -220,15 +220,16 @@ static class PriceTest
             // The game's tooltip over the upper half; our prices still on the first of the looks.
             using var covered = (Bitmap)picture.Clone();
             using (var g = Graphics.FromImage(covered))
-            using (var dark = new SolidBrush(Color.FromArgb(245, 8, 8, 10)))
+            using (var dark = new SolidBrush(Color.FromArgb(235, 8, 8, 10)))
                 g.FillRectangle(dark, found.Corner.X + 20 * scale, 0, 700 * scale, found.Corner.Y + 4.4f * RitualSpot.Cell * scale);
-            int hidden = board.Shown.Count(i => i.Cells.Y < 4), before = board.Shown.Count();
+            int hidden = board.Shown.Count(i => i.Cells.Y < 5), lower = board.Shown.Count(i => i.Cells.Y > 4), before = board.Shown.Count();
             using (var first = Shown(covered)) Look(first);
             for (int i = 0; i < 3; i++) using (var next = Shown(covered)) Look(next);
-            Check($"hides {hidden} of {before} under a tooltip: {Now()}", board.Shown.Count() == before - hidden || board.Shown.All(i => i.Cells.Y >= 4 || i.Cells.X > 9));
+            Check($"hides {hidden} of {before} under a tooltip, still shown: {Now()}", board.Shown.All(i => i.Cells.Y >= 4 || i.Cells.X > 9) && board.Shown.Count(i => i.Cells.Y > 4) == lower);
             for (int i = 0; i < 3; i++) using (var next = Shown(picture)) Look(next);
             Check("has all of them again after it", Now() == all);
-            // Other items, as after a reroll: the same ones two cells further.
+            // Other items, as after a reroll: the same ones two cells further, when there is room for that.
+            if (board.Shown.Any(i => i.Cells.Right > 2)) { tags.Dispose(); continue; }
             using var rerolled = (Bitmap)picture.Clone();
             using (var g = Graphics.FromImage(rerolled))
             {
@@ -261,37 +262,86 @@ static class PriceTest
             var board = new RuneBoard();
             bool Look(Bitmap screen)
             {
-                using var names = screen.Clone(RuneSpot.NamesIn(found.Corner, scale), PixelFormat.Format32bppPArgb);
-                return board.Look(names, scale, () => prices);
+                using var page = screen.Clone(RuneSpot.PageIn(found.Corner, scale), PixelFormat.Format32bppPArgb);
+                return board.Look(page, scale, () => prices);
             }
             string Now() => string.Join(", ", board.Rewards.Select(r => $"{r.Count}x {r.Name}"));
-            Look(picture);
+            for (int i = 0; i < 3; i++) Look(picture);
             var clock = Stopwatch.StartNew();
             Look(picture);
             lines.Add($"    read in {clock.ElapsedMilliseconds} ms");
-            lines.AddRange(board.Rewards.Select(r => $"    {r.Middle:0} {r.Count}x {r.Name}: {r.Whole:0.##} ex"));
+            lines.AddRange(board.Rewards.Select(r => $"    {r.Middle:0} ({r.Top:0} to {r.Bottom:0}) {r.Count}x {r.Name}: {(r.Each is null ? "no price" : $"{r.Whole:0.##}{(r.Varies ? "+" : "")} ex")}"));
             var all = Now();
             // With a frame around every one, the worst for reading it again.
             foreach (int stop in new[] { 1, RitualStops.Usual })
             {
                 using var screen = (Bitmap)picture.Clone();
-                using var tags = new RuneTagsView(picture.Size, logos, font, prices) { Rewards = board.Rewards, From = stop == 1 ? 0 : RitualStops.Exalted(stop, prices.Divine) };
+                using var tags = new RuneTagsView(picture.Size, logos, font, prices) { Paper = board.Paper, Rewards = board.Rewards, From = stop == 1 ? 0 : RitualStops.Exalted(stop, prices.Divine) };
                 using var slider = new PriceSliderView(picture.Size, logos, font, new(found.Corner.X / scale + RuneSpot.SliderTop.X, found.Corner.Y / scale + RuneSpot.SliderTop.Y), stop);
                 using (var g = Graphics.FromImage(screen))
                 {
-                    using var shown = tags.Draw(0, out _);
+                    using var shown = tags.DrawAt(99);
                     g.DrawImage(shown, new Rectangle(Point.Round(found.Corner), shown.Size));
                     using var bar = slider.Draw(0, out var corner);
                     g.DrawImage(bar, new Rectangle(corner, bar.Size));
                 }
-                Look(screen);
-                Look(screen);
-                Check("reads the same with our frames around it", Now() == all);
+                bool other = Look(screen);
+                for (int i = 0; i < 5; i++) other |= Look(screen);
+                Check("stays the same with our prices on it", !other && Now() == all);
                 clock.Restart();
                 for (int i = 0; i < 10; i++) Look(screen);
                 lines.Add($"    a look after that takes {clock.ElapsedMilliseconds / 10.0:0.0} ms");
                 screen.Save(Path.Combine(output, Path.GetFileName(path)));
             }
+            // Scrolled by one line, with the prices of before on the first look.
+            using var scrolled = (Bitmap)picture.Clone();
+            var area = RuneSpot.PageIn(found.Corner, scale);
+            int line = (int)MathF.Round(63 * scale);
+            using (var g = Graphics.FromImage(scrolled)) g.DrawImage(picture, area with { Height = area.Height - line }, new Rectangle(area.X, area.Y + line, area.Width, area.Height - line), GraphicsUnit.Pixel);
+            Bitmap With(Bitmap game)
+            {
+                var screen = (Bitmap)game.Clone();
+                using var tags = new RuneTagsView(picture.Size, logos, font, prices) { Paper = board.Paper, Rewards = board.Rewards };
+                using var shown = tags.DrawAt(99);
+                using var g = Graphics.FromImage(screen);
+                g.DrawImage(shown, new Rectangle(Point.Round(found.Corner), shown.Size));
+                return screen;
+            }
+            // A line lights up under the mouse.
+            using (var lit = (Bitmap)picture.Clone())
+            {
+                var first = board.Rewards[0];
+                using (var g = Graphics.FromImage(lit))
+                using (var light = new SolidBrush(Color.FromArgb(60, 255, 250, 230)))
+                    g.FillRectangle(light, found.Corner.X + RuneSpot.LineLeft * scale, found.Corner.Y + first.Top * scale, (RuneSpot.LineRight - RuneSpot.LineLeft) * scale, (first.Bottom - first.Top) * scale);
+                bool other = false;
+                for (int i = 0; i < 6; i++) using (var screen = With(lit)) other |= Look(screen);
+                for (int i = 0; i < 6; i++) using (var screen = With(picture)) other |= Look(screen);
+                Check("stays when a line lights up", !other && Now() == all);
+            }
+            // While they appear, once every tenth of a second.
+            using (var tags = new RuneTagsView(picture.Size, logos, font, prices) { Paper = board.Paper, Rewards = board.Rewards, From = 1 })
+            {
+                bool other = false;
+                clock.Restart();
+                for (int i = 0; i < 10; i++) tags.DrawAt(0.4).Dispose();
+                lines.Add($"    a picture while they appear takes {clock.ElapsedMilliseconds / 10.0:0.0} ms");
+                for (double at = 0; at < 1.5; at += 0.1)
+                {
+                    using var screen = (Bitmap)picture.Clone();
+                    using (var shown = tags.DrawAt(at)) using (var g = Graphics.FromImage(screen)) g.DrawImage(shown, new Rectangle(Point.Round(found.Corner), shown.Size));
+                    other |= Look(screen);
+                    using var part = screen.Clone(Rectangle.Intersect(RuneSpot.PageIn(found.Corner, scale), new(Point.Empty, screen.Size)), PixelFormat.Format32bppPArgb);
+                    part.Save(Path.Combine(output, $"{Path.GetFileNameWithoutExtension(path)}_{at * 10:00}.png"));
+                }
+                Check("stays while they appear", !other && Now() == all);
+            }
+            using (var screen = With(scrolled)) Check("goes away at once when scrolled", Look(screen) && board.Rewards.Count == 0);
+            for (int i = 0; i < 8; i++) using (var screen = With(scrolled)) Look(screen);
+            string moved = Now(), expected = string.Join(", ", all.Split(", ").Skip(1));
+            Check($"scrolled: {moved}", moved.StartsWith(expected));
+            for (int i = 0; i < 8; i++) using (var screen = With(picture)) Look(screen);
+            Check("and back", Now() == all);
         }
         return lines;
     }
