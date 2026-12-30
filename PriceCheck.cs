@@ -45,7 +45,7 @@ class PriceCheck(string home, string fontPath, Settings settings, TradeBrowser b
                 var item = TradeItem.Parse(text, data);
                 return (null, item, TooltipSpot.Find(screen, item, mouse));
             });
-            site ??= new TradeSite(data!, log: Path.Combine(Installation.Home, "trade-log.txt"));
+            site ??= new TradeSite(data!, log: Path.Combine(Installation.Home, "trade-log.txt")) { Login = new BrowserLogin(settings, browser) };
             logos ??= new CurrencyPictures(data!.Currencies, Path.Combine(Installation.Home, "currency"));
             // The player may have gone elsewhere in the meantime.
             if (Native.FrontWindow != window) return null;
@@ -57,6 +57,11 @@ class PriceCheck(string home, string fontPath, Settings settings, TradeBrowser b
             panel.TravelWanted += async (page, offer) =>
             {
                 try { if (await browser.Travel(page, offer) is { } trouble) say(trouble); }
+                catch (Exception e) { say(e.Message); }
+            };
+            panel.SignInWanted += async () =>
+            {
+                try { if (await browser.SignIn() is { } trouble) say(trouble); }
                 catch (Exception e) { say(e.Message); }
             };
             panel.Open();
@@ -73,5 +78,19 @@ class PriceCheck(string home, string fontPath, Settings settings, TradeBrowser b
     {
         panel?.Close();
         site?.Dispose();
+    }
+
+    public class BrowserLogin(Settings settings, TradeBrowser browser) : ITradeLogin
+    {
+        public bool IsOn => settings.SearchWithLogin;
+        public bool Exists => TradeBrowser.HasLogin;
+        public void TurnOn()
+        {
+            settings.SearchWithLogin = true;
+            settings.Save();
+        }
+
+        public async Task<HttpResponseMessage> Send(HttpRequestMessage request, CancellationToken stop) =>
+            await browser.Send(request.Method, request.RequestUri!.PathAndQuery, request.Content is { } body ? await body.ReadAsStringAsync(stop) : null, stop);
     }
 }

@@ -7,7 +7,7 @@
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ApplicationIcon>assets\PoETool.ico</ApplicationIcon>
-    <Version>0.1.8</Version>
+    <Version>0.1.9</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Product>PoETool</Product>
     <AssemblyTitle>PoETool</AssemblyTitle>

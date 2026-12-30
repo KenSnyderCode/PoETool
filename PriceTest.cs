@@ -47,11 +47,11 @@ static class PriceTest
                 File.WriteAllLines(report, Live(Data(), item, answers, font));
                 return 0;
 
-            // PoETool --travel folder out.txt: the click to a hideout on pages of our own; nothing goes to the internet.
+            // PoETool --travel folder out.txt: the click to a hideout, and searches with the login, on pages of our own; nothing goes to the internet.
             case ["--travel", var kept, var travels]:
                 Application.EnableVisualStyles();
                 var said = new List<string>();
-                var all = Travels(Path.GetFullPath(kept), said);
+                var all = Travels(Data(), Path.GetFullPath(kept), said);
                 while (!all.IsCompleted) { Application.DoEvents(); Thread.Sleep(5); }
                 if (all.Exception is { } wrong) said.Add("WRONG  " + wrong);
                 File.WriteAllLines(travels, said);
@@ -431,7 +431,7 @@ static class PriceTest
         }
         var item = TradeItem.Parse(text, data);
         var spot = Array.IndexOf(steps, "lost") >= 0 ? null : TooltipSpot.Find(screen, item, new(screen.Width / 2, screen.Height / 2));
-        using var site = new TradeSite(data, new Pretend(answers));
+        using var site = new TradeSite(data, new Pretend(answers)) { Login = steps.Contains("login") ? new PretendLogin(null) : null };
         using var view = new PriceView(item, data, screen, spot, new(screen.Width / 2, screen.Height / 2), site, new CurrencyPictures(data.Currencies, Path.Combine(answers, "currency")), steps.Contains("live") ? Known with { League = FilterUpdater.NewestPrices().League } : Known, font);
         float scale = TooltipSpot.Scale(screen.Height);
         File.WriteAllLines(Path.Combine(folder, "bare.txt"), view.BareLines);
@@ -466,7 +466,7 @@ static class PriceTest
         }
     }
 
-    private static async Task Travels(string folder, List<string> said)
+    private static async Task Travels(TradeData data, string folder, List<string> said)
     {
         const string Page = "https://www.pathofexile.com/trade2/search/poe2/Test?q=%7B%7D";
         var asked = new List<string>();
@@ -509,6 +509,54 @@ static class PriceTest
         said.Add((await browser.SignOut() ? "ok     " : "WRONG  ") + "signing out deletes it");
         await Try("after signing out", Rows("Travel to Hideout", "b2"), 200, 1, false);
         await browser.SignOut();
+
+        // Searches: the site refuses more than four things without the login.
+        const string Complex = "{\"error\":{\"code\":2,\"message\":\"Query is too complex. Logging in will increase this limit.\"}}";
+        const string Offers = "{\"result\":[{\"id\":\"o1\",\"listing\":{\"price\":{\"amount\":7,\"currency\":\"exalted\"},\"account\":{\"name\":\"a\"}},\"item\":{\"rarity\":\"Rare\",\"ilvl\":80,\"typeLine\":\"Gold Ring\",\"baseType\":\"Gold Ring\"}}]}";
+        var bare = new List<string>();
+        var inside = new List<string>();
+        bool known = true, bigEnough = true;
+        using var second = new TradeBrowser(folder)
+        {
+            StaysAway = true,
+            Pretend = (core, e) =>
+            {
+                var path = new Uri(e.Request.Uri).AbsolutePath;
+                bool search = path.StartsWith("/api/trade2/search"), offers = path.StartsWith("/api/trade2/fetch");
+                if (search || offers) inside.Add(e.Request.Method + (search ? " search" : " offers"));
+                bool no = search && !(known && bigEnough);
+                var text = search ? no ? Complex : "{\"id\":\"q\",\"result\":[\"o1\"],\"total\":1}" : offers ? Offers : "<body>trade</body>";
+                e.Response = core.Environment.CreateWebResourceResponse(new MemoryStream(Encoding.UTF8.GetBytes(text)), no ? 400 : 200, "-",
+                    $"Content-Type: {(search || offers ? "application/json" : "text/html")}\r\nX-Rate-Limit-Rules: {(known ? "Account,Ip" : "Ip")}\r\nX-Rate-Limit-Ip: 50:10:60\r\nX-Rate-Limit-Ip-State: 1:10:0\r\nX-Rate-Limit-Account: 40:10:60\r\nX-Rate-Limit-Account-State: 1:10:0");
+            },
+        };
+        var login = new PretendLogin(second);
+        var ring = TradeItem.Parse("Item Class: Rings\nRarity: Rare\nTest Loop\nGold Ring\n--------\nItem Level: 80\n--------\n{ Prefix Modifier \"Test\" (Tier: 1) }\n+80(70-90) to maximum Life\n{ Suffix Modifier \"of Test\" (Tier: 1) }\n+40(36-45)% to Fire Resistance", data);
+        async Task Look(string what, bool big, string without, string with, string result)
+        {
+            using var site = new TradeSite(data, new Refuses(bare)) { Login = login };
+            bare.Clear();
+            inside.Clear();
+            var tab = TradePreset.For(ring, data)[0];
+            foreach (var f in tab.Filters) f.On = big && f.Kind != "not";
+            if (!big) foreach (var t in tab.Terms) while (t.IsOn) t.Click();
+            string got;
+            var clock = Stopwatch.StartNew();
+            try { var found = await site.Search(tab, "Test", _ => { }, _ => { }, CancellationToken.None); got = found.Offers.Count + " offers"; }
+            catch (TooComplexException e) { got = e.SignedIn ? "too big" : "sign in"; }
+            catch (TradeSiteException e) { got = e.Message; }
+            var (a, b) = (string.Join(",", bare), string.Join(",", inside));
+            said.Add($"{(got == result && a == without && b == with && !second.IsShown ? "ok     " : "WRONG  ")}{what}: {got}; without login: {a}; with: {b}; {clock.ElapsedMilliseconds} ms");
+        }
+        await Look("big, login off", true, "refused,refused,refused", "", "sign in");
+        login.TurnOn();
+        await Look("big, login on", true, "refused", "POST search,GET offers", "1 offers");
+        await Look("small, login on", false, "search,offers", "", "1 offers");
+        bigEnough = false;
+        await Look("too big for the login too", true, "refused", "POST search", "too big");
+        known = false;
+        await Look("signed out", true, "refused", "POST search", "sign in");
+        await second.SignOut();
     }
 
     private static List<string> Live(TradeData data, string itemPath, string answers, string font)
@@ -562,6 +610,36 @@ static class PriceTest
     private struct Edges { public int Left, Top, Right, Bottom; }
     [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool GetWindowRect(nint window, out Edges rect);
     [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool PostMessage(nint window, int message, nint a, nint b);
+
+    private class PretendLogin(TradeBrowser? browser) : ITradeLogin
+    {
+        public bool IsOn { get; private set; }
+        public bool Exists => true;
+        public void TurnOn() => IsOn = true;
+        public async Task<HttpResponseMessage> Send(HttpRequestMessage request, CancellationToken stop) =>
+            await browser!.Send(request.Method, request.RequestUri!.PathAndQuery, request.Content is { } body ? await body.ReadAsStringAsync(stop) : null, stop);
+    }
+
+    /// The site without a login: small searches only.
+    private class Refuses(List<string> asked) : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken stop)
+        {
+            bool search = request.Method == HttpMethod.Post, no = false;
+            if (search)
+            {
+                var query = System.Text.Json.Nodes.JsonNode.Parse(await request.Content!.ReadAsStringAsync(stop))!["query"]!;
+                no = query["stats"]!.AsArray().Sum(g => g!["filters"]!.AsArray().Count) > 0;
+            }
+            asked.Add(no ? "refused" : search ? "search" : "offers");
+            var answer = new HttpResponseMessage(no ? HttpStatusCode.BadRequest : HttpStatusCode.OK) { Content = new StringContent(no ? "{\"error\":{\"message\":\"Query is too complex.\"}}"
+                : search ? "{\"id\":\"q\",\"result\":[\"o1\"],\"total\":1}" : "{\"result\":[{\"id\":\"o1\",\"listing\":{\"price\":{\"amount\":7,\"currency\":\"exalted\"}},\"item\":{\"rarity\":\"Rare\",\"ilvl\":80}}]}") };
+            answer.Headers.Add("x-rate-limit-rules", "Ip");
+            answer.Headers.Add("x-rate-limit-ip", "50:10:60");
+            answer.Headers.Add("x-rate-limit-ip-state", "1:10:0");
+            return answer;
+        }
+    }
 
     /// Answers from files, and remembers what it was asked.
     private class Pretend(string folder) : HttpMessageHandler

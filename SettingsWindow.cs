@@ -5,7 +5,7 @@ namespace PoETool;
 class SettingsWindow : DarkWindow
 {
     /// The height of the part about travelling.
-    private const int Travel = 150;
+    private const int Travel = 178;
     /// And of the lines about the stash and rituals.
     private const int Stash = 56;
 
@@ -62,15 +62,17 @@ class SettingsWindow : DarkWindow
         AddLine(24, 388 + more, 392);
 
         var travel = AddCheck("One-click \"Go to hideout\" on offers", 24, 400 + more, 392, settings.TravelByClick);
-        var about = AddText("", 24, 429 + more, 392, 60, Dim);
-        var signIn = AddButton("Sign in", 24, 492 + more, 122, 34);
-        var signOut = AddButton("Sign out", 159, 492 + more, 122, 34);
+        var bigger = AddCheck("Use my login for searches the site refuses", 24, 428 + more, 392, settings.SearchWithLogin);
+        var about = AddText("", 24, 457 + more, 392, 60, Dim);
+        var signIn = AddButton("Sign in", 24, 520 + more, 122, 34);
+        var signOut = AddButton("Sign out", 159, 520 + more, 122, 34);
         void ShowTravel(string? text = null)
         {
-            (signIn.Enabled, signOut.Enabled) = (travel.Checked, TradeBrowser.HasLogin);
+            (signIn.Enabled, signOut.Enabled) = (travel.Checked || bigger.Checked, TradeBrowser.HasLogin);
             about.Text = text ?? "Uses your trade site login in PoETool's own browser window. The login stays on this PC and PoETool never reads it. GGG does not officially offer this to tools, so use it at your own risk.";
         }
         travel.CheckedChanged += (_, _) => { settings.TravelByClick = travel.Checked; settings.Save(); ShowTravel(); };
+        bigger.CheckedChanged += (_, _) => { settings.SearchWithLogin = bigger.Checked; settings.Save(); ShowTravel(); };
         signIn.Click += async (_, _) =>
         {
             var problem = await browser.SignIn();

@@ -55,6 +55,8 @@ abstract class PanelView : IDisposable
     public event Action<string>? OpenWanted;
     /// To the hideout of an offer: the page it is on, and its id there.
     public event Action<string, string>? TravelWanted;
+    /// To the site's own page for signing in.
+    public event Action? SignInWanted;
 
     protected PanelView(Size game, CurrencyPictures logos, string fontPath)
     {
@@ -65,6 +67,7 @@ abstract class PanelView : IDisposable
     protected void Change() => Changed?.Invoke();
     protected void Close() => CloseWanted?.Invoke();
     protected void Open(string link) => OpenWanted?.Invoke(link);
+    protected void SignIn() => SignInWanted?.Invoke();
     protected void Travel(string page, string offer) => TravelWanted?.Invoke(page, offer);
 
     public abstract bool IsMoving { get; }
@@ -205,7 +208,7 @@ abstract class PanelView : IDisposable
         g.FillRectangle(brush, x, y, w, h);
     }
 
-    protected float DrawButton(Graphics g, float y, string text)
+    protected float DrawButton(Graphics g, float y, string text, Action? click = null)
     {
         float w = Width(g, text, 22) + 68, h = 36;
         var area = new RectangleF((PanelWidth - w) / 2, y + 2, w, h);
@@ -214,7 +217,7 @@ abstract class PanelView : IDisposable
         using (var inner = new Pen(Color.FromArgb(72, LineBright))) g.DrawRectangle(inner, area.X + 2, area.Y + 2, w - 4, h - 4);
         using (var border = new Pen(Line)) g.DrawRectangle(border, area);
         Text(g, text, 22, Rgb(0xffe9b8), area.X + 34, area.Y + h / 2);
-        Spots.Add(new(area, () => _ = Search(), Id: "go"));
+        Spots.Add(new(area, click ?? (() => _ = Search()), Id: "go"));
         return y + h + 4;
     }
 

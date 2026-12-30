@@ -77,6 +77,10 @@ Without a login the site refuses searches with too many conditions, and on 2026-
 search is sent again without the ones the offers answer themselves (mirrored, sanctified, corrupted, rarity and so on), at
 most twice for a click, and those are checked on the offers instead. The size that worked is kept for an hour.
 
+Who turns it on can use their login for those instead (off at first, offered when a search is refused). The search is then
+sent from a page of the site in PoETool's own browser window, which has the login; PoETool only gets the answer. Small
+searches still go without it. `--travel` tests this on pages of our own.
+
 ## Searching waystones by modifiers
 
 A waystone's text does not say how many modifiers it has, so the search goes by its revives, one less for each modifier. From

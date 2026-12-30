@@ -44,6 +44,8 @@ partial class PriceView : PanelView
     private SearchResult? result;
     private string message = "";
     private int waiting, first, shownRows;
+    /// The search was too big without a login.
+    private bool needsLogin;
     private CancellationTokenSource? search;
     /// Mostly one place each. Two when a modifier is on the item twice with others in between: the site only knows their sum.
     private readonly Dictionary<TradeFilter, List<(float Top, float Bottom, bool Joined)>> placed = [];
@@ -218,6 +220,7 @@ partial class PriceView : PanelView
         catch (Exception e)
         {
             if (search != mine || mine.IsCancellationRequested) return;
+            needsLogin = e is TooComplexException { SignedIn: false } && site.Login is not null;
             (stage, message, result) = (Stage.Failed, e is TradeSiteException ? e.Message : "The trade site gave an answer PoETool does not understand.", null);
         }
         Change();
@@ -595,6 +598,14 @@ partial class PriceView : PanelView
 
     // ---- The results.
 
+    /// Whoever signed in for the hideouts already only has to search again.
+    private void UseLogin()
+    {
+        bool tryIt = site.Login is { IsOn: false, Exists: true };
+        site.Login!.TurnOn();
+        if (tryIt) _ = Search(); else SignIn();
+    }
+
     private float DrawResults(Graphics g, float y, double time, int rows)
     {
         if (stage == Stage.Busy)
@@ -608,6 +619,13 @@ partial class PriceView : PanelView
         {
             foreach (var line in Wrap(g, message, 18, width - 60)) { Centred(g, line, 18, Problem, y + 12); y += 24; }
             y += 6;
+            if (needsLogin)
+            {
+                y = DrawButton(g, y, "Sign in for bigger searches", UseLogin);
+                foreach (var line in Wrap(g, "Only used for searches the site refuses. The login stays on this PC and PoETool never reads it. GGG does not officially offer this to tools, so use it at your own risk.", 16, width - 60))
+                { Centred(g, line, 16, Hint, y + 12); y += 20; }
+                return y + 6;
+            }
         }
         if (stage is not Stage.Done)
         {

@@ -58,7 +58,24 @@ record SearchResult(List<Listing> Offers, int Total, string Id);
 class TradeSiteException(string message) : Exception(message);
 
 /// The search asks for more than the site allows without a login.
-class TooComplexException() : TradeSiteException("The trade site only takes small searches without a login right now. Untick something, or use \"Open trade site\" if you are logged in there.");
+class TooComplexException(bool signedIn) : TradeSiteException(signedIn ? "This search is too big for the trade site, even with your login. Untick something."
+    : "The trade site only takes small searches without a login. Untick something, or sign in for bigger ones.")
+{
+    /// Whether the site knew the player.
+    public bool SignedIn => signedIn;
+}
+
+/// The player's login on the trade site, which only PoETool's browser window has. It sends a request along with it and
+/// gives back the answer; the login itself is never seen here.
+interface ITradeLogin
+{
+    /// Whether the player wants it used for searches.
+    bool IsOn { get; }
+    /// Whether they may have signed in before.
+    bool Exists { get; }
+    void TurnOn();
+    Task<HttpResponseMessage> Send(HttpRequestMessage request, CancellationToken stop);
+}
 
 /// Searches the trade site the way Exiled Exchange 2 does. One search for each time the player asks, never by itself,
 /// within the limits the site gives; nothing is kept beyond a few minutes in memory.
@@ -71,7 +88,9 @@ class TradeSite : IDisposable
     private readonly HttpClient client;
     private readonly TradeData data;
     private readonly string? log;
-    private readonly RateLimit searches = new(), fetches = new();
+    private readonly RateLimit searches = new(), fetches = new(), loginSearches = new(), loginFetches = new();
+    /// Only for searches the site refuses without it, and only when the player turned that on.
+    public ITradeLogin? Login { get; init; }
     private readonly Dictionary<string, (DateTime At, SearchResult Result)> recent = [];
 
     public TradeSite(TradeData data, HttpMessageHandler? handler = null, string? log = null)
@@ -105,24 +124,31 @@ class TradeSite : IDisposable
         if (recent.TryGetValue(league + body, out var had)) return had.Result;
 
         JsonNode found;
-        if (DateTime.UtcNow > smallUntil) small = 0;
+        if (DateTime.UtcNow > learnedUntil) (small, refused) = (0, int.MaxValue);
         Dictionary<string, string> left;
+        // With the login nothing has to be left out. What is as big as one that was refused goes there right away.
+        bool mayLogin = Login is { IsOn: true }, login = mayLogin && CountFilters(preset.Request()) is var (mods, others) && mods + others >= refused;
         while (true)
         {
             var asked = preset.Request();
-            left = MakeSmaller(asked, small);
+            left = MakeSmaller(asked, mayLogin ? 0 : small);
             var sent = asked.ToJsonString();
             try
             {
                 found = await Ask(searches, () => new(HttpMethod.Post, $"{Home}/api/trade2/search/{Uri.EscapeDataString(league)}")
-                    { Content = new StringContent(sent, Encoding.UTF8, "application/json") }, waiting, stop);
+                    { Content = new StringContent(sent, Encoding.UTF8, "application/json") }, waiting, stop, login);
                 break;
             }
             catch (TooComplexException)
             {
-                Log($"too complex: step {small}, {CountFilters(asked)}");
-                if (small == LeftOut.Length) throw;
-                (small, smallUntil) = (small + 1, DateTime.UtcNow.AddHours(1));
+                var (modifiers, rest) = CountFilters(asked);
+                Log($"too complex{(login ? " with login" : "")}: {modifiers} modifiers, {rest} others");
+                if (login) throw;
+                learnedUntil = DateTime.UtcNow.AddHours(1);
+                refused = Math.Min(refused, modifiers + rest);
+                if (mayLogin) login = true;
+                else if (small == LeftOut.Length) throw;
+                else small++;
             }
         }
         var id = found["id"]?.GetValue<string>() ?? throw new TradeSiteException("The trade site gave an answer PoETool does not understand.");
@@ -132,7 +158,7 @@ class TradeSite : IDisposable
         foreach (var some in ids.Chunk(AtOnce).Take(Pages))
         {
             JsonNode answer;
-            try { answer = await Ask(fetches, () => new(HttpMethod.Get, $"{Home}/api/trade2/fetch/{string.Join(',', some)}?query={id}"), waiting, stop); }
+            try { answer = await Ask(fetches, () => new(HttpMethod.Get, $"{Home}/api/trade2/fetch/{string.Join(',', some)}?query={id}"), waiting, stop, login); }
             // The cheapest ones are there already; that will do.
             catch (TradeSiteException) when (result is not null) { break; }
             foreach (var one in answer["result"]?.AsArray() ?? [])
@@ -158,9 +184,10 @@ class TradeSite : IDisposable
         [("misc_filters", "sanctified"), ("misc_filters", "mirrored"), ("misc_filters", "twice_corrupted"), ("misc_filters", "fractured_item"), ("trade_filters", "collapse")],
         [("misc_filters", "corrupted"), ("type_filters", "rarity")],
     ];
-    /// How much of that is left out. Kept for an hour, so that not every search is refused first.
-    private int small;
-    private DateTime smallUntil;
+    /// How much of that is left out, and how many things the smallest refused search asked for. Kept for an hour, so that
+    /// not every search is refused first.
+    private int small, refused = int.MaxValue;
+    private DateTime learnedUntil;
 
     /// Takes the first `steps` of those out of a search. Gives back what they asked for, to check it on the offers.
     private static Dictionary<string, string> MakeSmaller(JsonObject request, int steps)
@@ -193,12 +220,14 @@ class TradeSite : IDisposable
         });
     }
 
-    private static string CountFilters(JsonObject request) =>
-        $"{request["query"]!["stats"]!.AsArray().Sum(g => g!["filters"]!.AsArray().Count)} modifiers in {request["query"]!["stats"]!.AsArray().Count} groups, "
-        + $"{request["query"]!["filters"]!.AsObject().Sum(g => g.Value!["filters"]!.AsObject().Count)} others";
+    private static (int Modifiers, int Others) CountFilters(JsonObject request) =>
+        (request["query"]!["stats"]!.AsArray().Sum(g => g!["filters"]!.AsArray().Count), request["query"]!["filters"]!.AsObject().Sum(g => g.Value!["filters"]!.AsObject().Count));
 
-    private async Task<JsonNode> Ask(RateLimit limit, Func<HttpRequestMessage> request, Action<int> waiting, CancellationToken stop)
+    private async Task<JsonNode> Ask(RateLimit limit, Func<HttpRequestMessage> request, Action<int> waiting, CancellationToken stop, bool login)
     {
+        bool search = limit == searches;
+        // The site counts these by themselves.
+        if (login) limit = search ? loginSearches : loginFetches;
         for (bool waited = false; limit.Wait() is var left; waited = true)
         {
             if (left <= TimeSpan.Zero)
@@ -216,7 +245,7 @@ class TradeSite : IDisposable
         string text;
         try
         {
-            response = await client.SendAsync(request(), stop);
+            response = login ? await Login!.Send(request(), stop) : await client.SendAsync(request(), stop);
             text = await response.Content.ReadAsStringAsync(stop);
         }
         catch (HttpRequestException) { throw new TradeSiteException("The trade site could not be reached."); }
@@ -224,13 +253,16 @@ class TradeSite : IDisposable
         using (response)
         {
             limit.Learn(response.Headers);
-            Log($"{(limit == searches ? "search" : "offers")} {(int)response.StatusCode} {clock.ElapsedMilliseconds} ms, {RateLimit.Shown(response.Headers)}, next in {limit.Wait().TotalSeconds:0} s");
+            Log($"{(search ? "search" : "offers")}{(login ? " with login" : "")} {(int)response.StatusCode} {clock.ElapsedMilliseconds} ms, {RateLimit.Shown(response.Headers)}, next in {limit.Wait().TotalSeconds:0} s");
             JsonNode? json = null;
             try { json = JsonNode.Parse(text); } catch (JsonException) { }
             if (response.StatusCode == HttpStatusCode.TooManyRequests)
                 throw new TradeSiteException($"Too many searches for now. The trade site asks to wait {Math.Ceiling(limit.Wait().TotalSeconds)} seconds.");
             var problem = json?["error"]?["message"]?.GetValue<string>();
-            if (limit == searches && problem?.Contains("too complex", StringComparison.OrdinalIgnoreCase) == true) throw new TooComplexException();
+            // It has limits for an account only when it knows whose the request is.
+            bool known = login && response.Headers.TryGetValues("x-rate-limit-rules", out var rules) && string.Join(",", rules).Contains("account", StringComparison.OrdinalIgnoreCase);
+            if (search && problem?.Contains("too complex", StringComparison.OrdinalIgnoreCase) == true) throw new TooComplexException(known);
+            if (login && !known && response.StatusCode == HttpStatusCode.Unauthorized) throw new TooComplexException(false);
             if (problem is not null) throw new TradeSiteException("The trade site says: " + problem);
             if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized) throw new TradeSiteException("The trade site does not accept searches from PoETool. \"Open trade site\" still works.");
             if (!response.IsSuccessStatusCode || json is null) throw new TradeSiteException($"The trade site has a problem right now (error {(int)response.StatusCode}).");

@@ -16,6 +16,7 @@ class PricePanel : Form
     private bool wasActive, closing, giveBack, released;
 
     public event Action<string, string>? TravelWanted;
+    public event Action? SignInWanted;
 
     /// `key` is the hotkey that opened it, which closes it as well.
     public PricePanel(PanelView view, Rectangle game, nint gameWindow, Keys key)
@@ -31,6 +32,7 @@ class PricePanel : Form
         view.Changed += Draw;
         view.CloseWanted += () => BeginInvoke(Close);
         view.TravelWanted += (page, offer) => { TravelWanted?.Invoke(page, offer); BeginInvoke(Close); };
+        view.SignInWanted += () => { SignInWanted?.Invoke(); BeginInvoke(Close); };
         view.OpenWanted += link => { CraftOfExile.OpenLink(link); BeginInvoke(Close); };
     }
 
