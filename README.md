@@ -63,6 +63,7 @@ If you want to build it or see how it works, read [DEVELOPMENT.md](DEVELOPMENT.m
 ## Thanks
 
 - [u/frontlineninja](https://www.reddit.com/user/frontlineninja/) for the ritual and expedition price ideas
+- [u/SaleDue15](https://www.reddit.com/user/SaleDue15/) for the idea of a movable price check
 - [NeverSink](https://github.com/NeverSinkDev/NeverSink-Filter-for-PoE2) for the loot filters
 - [poe2db](https://poe2db.tw) and [Craft of Exile](https://www.craftofexile.com) for the mod weights
 - [poe.ninja](https://poe.ninja) for the prices
