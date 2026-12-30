@@ -6,8 +6,9 @@ using System.Text;
 
 namespace PoETool;
 
-/// An item in the ritual's grid. Names has more than one when the game uses one picture for all of them.
-record RitualItem(string[] Names, bool Unique, Rectangle Cells, float Likeness);
+/// An item in the ritual's grid. Names has more than one when the game uses one picture for all of them. IsDeferred: the player
+/// put it off for later.
+record RitualItem(string[] Names, bool Unique, Rectangle Cells, float Likeness, bool IsDeferred = false);
 
 /// Finds the window with the favours of a ritual and copies its grid. Sizes are for a game 1440 pixels high.
 static class RitualSpot
@@ -121,6 +122,20 @@ class RitualDots
         return false;
     }
 
+    /// The red of an empty cell but for its edge: a faint flower.
+    private static readonly double[] Nothing = [.. Convert.FromHexString(
+        "04030405080705040304050505070303060506050508090406050309080506070606070706060706060305080707080603060504060709090806030505060405" +
+        "080805040605040709070606070a06040406070405050706060406060505060606050507").Select(b => (double)b)];
+
+    /// Whether the cell is empty and in the open. A tooltip is as dark, but has no flower.
+    public bool IsEmpty(int column, int row)
+    {
+        const int Inner = PerCell - 2;
+        var red = new double[Inner * Inner];
+        for (int i = 0; i < red.Length; i++) red[i] = this[column * PerCell + 1 + i % Inner, row * PerCell + 1 + i / Inner, 0];
+        return StashSpot.Likeness(red, Nothing) > 0.6;
+    }
+
     /// Whether nothing in the cell has a colour, but for what is behind the item: the game shows what the player can't afford in grey.
     public bool IsGrey(int column, int row)
     {
@@ -157,6 +172,11 @@ class RitualPictures
     private const float Alike = 0.88f;
     /// Without colours some pictures are nearly the same. When the best two are this close it can be either.
     private const float Doubt = 0.015f;
+    /// Some items are the same model with another glow, such as most omens: their outlines are at least this alike, and so are they
+    /// without colours. The ones that aren't are 0.90 and 0.80 at most among the omens.
+    private const float SameOutline = 0.91f, SameModel = 0.85f;
+    /// Between two of those, 1 is exactly the one and 0 is in the middle.
+    private const float Sure = 0.5f;
     /// The game's tooltip lets a little of what is under it through. So a picture also has to be this strong, against how it is in the open.
     private const float Clear = 0.45f;
     /// What is behind an item: blue, red for one the character can't use, green under the mouse.
@@ -169,6 +189,22 @@ class RitualPictures
         public readonly int Wide = wide, High = high;
         public readonly List<Kind> Kinds = kinds;
         public readonly bool[] Mask = MaskOf(wide, high, unique, false), MarkedMask = MaskOf(wide, high, unique, true);
+        private readonly Dictionary<int, int[]> twins = [];
+        /// The other kinds that are the same model.
+        public int[] Twins(int kind)
+        {
+            if (twins.TryGetValue(kind, out var known)) return known;
+            var grey = Ready(false, true);
+            float[] Outline(Kind k)
+            {
+                var dots = new float[k.Dots.Length / 4 * 3];
+                for (int i = 0; i < dots.Length; i++) dots[i] = k.Dots[i / 3 * 4 + 3];
+                Normalise(dots, Mask);
+                return dots;
+            }
+            var outline = Outline(Kinds[kind]);
+            return twins[kind] = [.. Enumerable.Range(0, Kinds.Count).Where(i => i != kind && Product(grey[i].Dots, grey[kind].Dots) > SameModel && Product(Outline(Kinds[i]), outline) > SameOutline)];
+        }
         private readonly (float[] Dots, float Length)[]?[] ready = new (float[], float)[4][];
         /// Every kind on the first background, then on the second and the third.
         public (float[] Dots, float Length)[] Ready(bool isMarked, bool grey) => ready[(isMarked ? 1 : 0) + (grey ? 2 : 0)] ??= Make(isMarked ? MarkedMask : Mask, grey);
@@ -276,8 +312,20 @@ class RitualPictures
                     int best = Array.IndexOf(likeness, likeness.Max());
                     var kind = sheet.Kinds[best % sheet.Kinds.Count];
                     if (likeness[best] < Alike) continue;
-                    var names = !grey ? kind.Names : [.. kind.Names, .. Enumerable.Range(0, ready.Length).Where(i => likeness[best] - likeness[i] < Doubt).SelectMany(i => sheet.Kinds[i % sheet.Kinds.Count].Names).Except(kind.Names)];
-                    found.Add(new(names, kind.Unique, new(column, row, sheet.Wide, sheet.High), likeness[best]));
+                    // The ones it can be as well: without colours every twin, else the twins that it is nearly as much like.
+                    int chosen = best % sheet.Kinds.Count, behind = best - chosen;
+                    var others = sheet.Twins(chosen).Where(i => grey || Between(ready[best].Dots, ready[behind + i].Dots, i) < Sure);
+                    float Between(float[] a, float[] b, int other) => (likeness[best] - Likeness(other)) / Math.Max(0.001f, 1 - Product(a, b));
+                    float Likeness(int other)
+                    {
+                        // It may not have been worth the better look.
+                        for (int s = 1; s < shifted.Length; s++)
+                            if (Cut(shifted[s], column, row, sheet, marked) is var (seen, _)) likeness[behind + other] = Math.Max(likeness[behind + other], Product(seen, ready[behind + other].Dots));
+                        return likeness[behind + other];
+                    }
+                    if (grey) others = others.Concat(Enumerable.Range(0, ready.Length).Where(i => likeness[best] - likeness[i] < Doubt).Select(i => i % sheet.Kinds.Count));
+                    string[] names = [.. kind.Names, .. others.ToList().SelectMany(i => sheet.Kinds[i].Names).Distinct().Except(kind.Names)];
+                    found.Add(new(names, kind.Unique, new(column, row, sheet.Wide, sheet.High), likeness[best], marked));
                 }
         // A part of a big picture can look like a small one, so the most alike goes first.
         var kept = new List<RitualItem>();
@@ -301,13 +349,24 @@ class RitualBoard(RitualPictures pictures)
     private const int N = RitualDots.PerCell;
     /// How much of the bottom of an item our price can cover, and how far our frame comes in, in dots.
     public const int Price = 4, Frame = 1;
+    /// And how much of the upper right corner of one that has to be checked.
+    public const int Corner = 4;
     private const double Same = 0.93;
     private const float Still = 5;
+    /// How much redder the dot with the top of the sign on a deferred item is, just above where our price goes.
+    private const float Sign = 30;
+    /// How many looks an item has to be gone for.
+    private const int Gone = 4;
 
-    private class Known(RitualItem item, float[] looks) { public readonly RitualItem Item = item; public readonly float[] Looks = looks; public bool Shown = true; }
+    private class Known(RitualItem item, float[] looks) { public readonly RitualItem Item = item; public readonly float[] Looks = looks; public bool Shown = true; public float Sign; public int Gone; }
 
     private readonly List<Known> known = [];
     private RitualDots? before, tried;
+
+    /// Also what is under a tooltip now.
+    public IEnumerable<RitualItem> All => known.Select(k => k.Item);
+    /// What was bought or deferred since the last look: one item that left its place while the others stayed.
+    public RitualItem? Left { get; private set; }
 
     public IEnumerable<RitualItem> Shown => known.Where(k => k.Shown).Select(k => k.Item);
 
@@ -318,10 +377,17 @@ class RitualBoard(RitualPictures pictures)
         bool changed = false;
         foreach (var k in known)
         {
-            bool shown = Likeness(Inside(now, k.Item.Cells), k.Looks) >= Same;
+            bool shown = Likeness(Inside(now, k.Item), k.Looks) >= Same;
             changed |= shown != k.Shown;
             k.Shown = shown;
+            k.Gone = !shown && Cells(k.Item).All(c => now.IsEmpty(c.X, c.Y)) ? k.Gone + 1 : 0;
         }
+        var gone = known.Where(k => k.Gone >= Gone).ToList();
+        // When more go at once, the favours were rerolled. While something else is under a tooltip it can't tell yet.
+        Left = gone.Count == 1 && known.Count(k => !k.Shown) == 1 ? gone[0].Item : null;
+        if (Left is not null || gone.Count > 1) known.RemoveAll(gone.Contains);
+        // The sign appeared or went away, so look at it again without our price on it.
+        if (known.RemoveAll(k => k.Shown && Math.Abs(SignOf(now, k.Item) - k.Sign) > Sign) > 0) { tried = before = null; return true; }
         var free = new bool[RitualSpot.Across, RitualSpot.Down];
         bool wanted = false, still = before is not null;
         for (int y = 0; y < RitualSpot.Down; y++)
@@ -342,19 +408,26 @@ class RitualBoard(RitualPictures pictures)
         foreach (var item in pictures.Find(shifted, free))
         {
             known.RemoveAll(k => k.Item.Cells.IntersectsWith(item.Cells));
-            known.Add(new(item, Inside(now, item.Cells)));
+            known.Add(new(item, Inside(now, item)) { Sign = SignOf(now, item) });
             changed = true;
         }
         return changed;
     }
 
+    private static float SignOf(RitualDots dots, RitualItem item) => dots[item.Cells.Right * N - 3, item.Cells.Bottom * N - 5, 0];
+
+    private static IEnumerable<Point> Cells(RitualItem item) =>
+        from y in Enumerable.Range(item.Cells.Y, item.Cells.Height) from x in Enumerable.Range(item.Cells.X, item.Cells.Width) select new Point(x, y);
+
     /// The dots of an item that we never draw on. Only their red: under the mouse the blue behind an item turns green.
-    private static float[] Inside(RitualDots dots, Rectangle cells)
+    private static float[] Inside(RitualDots dots, RitualItem item)
     {
+        var cells = item.Cells;
+        bool corner = item.Unique || item.Names.Length > 1;
         var inside = new List<float>();
         for (int y = cells.Top * N + Frame; y < cells.Bottom * N - Price; y++)
             for (int x = cells.Left * N + Frame; x < cells.Right * N - Frame; x++)
-                inside.Add(dots[x, y, 0]);
+                if (!corner || x < cells.Right * N - Corner || y >= cells.Top * N + Corner) inside.Add(dots[x, y, 0]);
         return [.. inside];
     }
 

@@ -28,6 +28,11 @@ abstract class PriceOverlay(string font, Settings settings, Lazy<CurrencyPicture
     protected abstract PriceTagsView NewTags(Size game, CurrencyPictures logos, string font, Prices prices);
     /// Gives the view what was seen.
     protected abstract void Fill(PriceTagsView view);
+    /// After every look while the window is open, and once it is closed.
+    protected virtual void Looked(Prices prices, CurrencyPictures logos) { }
+    protected virtual void Closed() { }
+    /// What to say under the slider.
+    protected virtual string? Note(PriceTagsView view) => null;
     /// The middle of the slider's top.
     protected abstract PointF SliderAt(PointF corner, float scale);
 
@@ -55,6 +60,7 @@ abstract class PriceOverlay(string font, Settings settings, Lazy<CurrencyPicture
             if (changed) DrawTags();
             tags.Show(true);
             slider.Show(true);
+            Looked(prices!, logos.Value);
         }
         catch (Exception e) when (e is System.ComponentModel.Win32Exception or ArgumentException) { Away(); } // No screen to look at, as when it is locked.
         finally
@@ -90,6 +96,9 @@ abstract class PriceOverlay(string font, Settings settings, Lazy<CurrencyPicture
         if (tagsView is null) return;
         Fill(tagsView);
         tags.Draw();
+        if (sliderView is null || sliderView.Note == Note(tagsView)) return;
+        sliderView.Note = Note(tagsView);
+        slider.Draw();
     }
 
     private void Away()
@@ -98,6 +107,7 @@ abstract class PriceOverlay(string font, Settings settings, Lazy<CurrencyPicture
         IsOpen = false;
         tags.Show(false);
         slider.Show(false);
+        Closed();
         // The next one starts with new prices when these are of another day.
         if (prices is not null && DateTimeOffset.UtcNow - prices.Date > TimeSpan.FromHours(20)) tagsView = null;
     }
@@ -110,7 +120,7 @@ abstract class PriceOverlay(string font, Settings settings, Lazy<CurrencyPicture
         return picture;
     }
 
-    public void Dispose()
+    public virtual void Dispose()
     {
         disposed = true;
         tags.Dispose();
@@ -192,7 +202,8 @@ class GlassWindow : Form
 
     private void Hold(MouseEventArgs e, bool held)
     {
-        if (e.Button != MouseButtons.Left || view is not PriceSliderView slider) return;
+        if (e.Button != MouseButtons.Left) return;
+        if (view is not PriceSliderView slider) { if (held) view?.Click(e.Location); return; }
         slider.Held = held;
         if (held) slider.Pull(e.X);
         Draw();
@@ -201,7 +212,7 @@ class GlassWindow : Form
     protected override void OnMouseMove(MouseEventArgs e)
     {
         view?.Move(e.Location);
-        Cursor = Cursors.Hand;
+        Cursor = view is PriceSliderView || view?.IsClickable(e.Location) == true ? Cursors.Hand : Cursors.Default;
         if (view is PriceSliderView { Held: true } slider) slider.Pull(e.X);
     }
 

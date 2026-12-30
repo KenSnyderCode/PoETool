@@ -196,6 +196,7 @@ static class PriceTest
                 tags.Items = [.. board.Shown];
                 using var prices = tags.Draw(0, out _);
                 g.DrawImage(prices, new Rectangle(Point.Round(found.Corner), prices.Size));
+                slider.Note = tags.AnyToCheck ? "Could be a cheaper one: hover it" : null;
                 using var bar = slider.Draw(0, out var corner);
                 g.DrawImage(bar, new Rectangle(corner, bar.Size));
                 return screen;
@@ -227,7 +228,62 @@ static class PriceTest
             for (int i = 0; i < 3; i++) using (var next = Shown(covered)) Look(next);
             Check($"hides {hidden} of {before} under a tooltip, still shown: {Now()}", board.Shown.All(i => i.Cells.Y >= 4 || i.Cells.X > 9) && board.Shown.Count(i => i.Cells.Y > 4) == lower);
             for (int i = 0; i < 3; i++) using (var next = Shown(picture)) Look(next);
-            Check("has all of them again after it", Now() == all);
+            Check($"has all of them again after it{string.Concat(all.Split(", ").Except(Now().Split(", ")).Select(n => ", without " + n))}{string.Concat(Now().Split(", ").Except(all.Split(", ")).Select(n => ", and " + n))}", Now() == all);
+            // One item leaves: it was bought or deferred.
+            var deferred = new DeferredList(null);
+            deferred.Update(board.All, prices.League);
+            if (board.All.FirstOrDefault(i => i.IsDeferred) is { } marked && marked.Cells.Width == 1)
+            {
+                Check($"knows what was deferred: {string.Join(", ", deferred.Of(prices.League).Select(d => d.Names[0]))}", deferred.Of(prices.League).Count == board.All.Count(i => i.IsDeferred));
+                Rectangle CellAt(int x, int y) => Rectangle.Round(new RectangleF(found.Corner.X + x * RitualSpot.Cell * scale, found.Corner.Y + y * RitualSpot.Cell * scale, RitualSpot.Cell * scale, RitualSpot.Cell * scale));
+                using var without = (Bitmap)picture.Clone();
+                using (var g = Graphics.FromImage(without)) g.DrawImage(picture, CellAt(marked.Cells.X, marked.Cells.Y), CellAt(11, 5), GraphicsUnit.Pixel);
+                int times = 0;
+                for (int i = 0; i < 9; i++)
+                    using (var next = Shown(without))
+                    {
+                        Look(next);
+                        deferred.Update(board.All, prices.League);
+                        if (board.Left is { } left) { times++; deferred.Left(left, prices.League); }
+                    }
+                var asked = deferred.Of(prices.League).Where(d => d.Asked is not null).ToList();
+                Check($"asks about it once when it leaves: {string.Join(", ", asked.Select(d => d.Names[0]))}", times == 1 && asked.Count == 1 && asked[0].Names[0] == marked.Names[0]);
+                // It gets the sign while its price is on it: the same item without the sign first.
+                using var plain = (Bitmap)picture.Clone();
+                using (var g = Graphics.FromImage(plain))
+                {
+                    var cell = CellAt(marked.Cells.X, marked.Cells.Y);
+                    using var empty = picture.Clone(CellAt(11, 5), PixelFormat.Format32bppPArgb);
+                    using var item = picture.Clone(cell, PixelFormat.Format32bppPArgb);
+                    using var night = new SolidBrush(Color.FromArgb(4, 4, 30));
+                    g.FillRectangle(night, cell);
+                    float edge = 8 * scale, sign = 27 * scale;
+                    var inside = new RectangleF(edge, edge, cell.Width - 2 * edge, cell.Height - 2 * edge);
+                    g.DrawImage(item, new RectangleF(cell.X + edge, cell.Y + edge, inside.Width, inside.Height), inside, GraphicsUnit.Pixel);
+                    g.FillRectangle(night, cell.Right - sign, cell.Bottom - sign, sign, sign);
+                }
+                board = new(pictures);
+                for (int i = 0; i < 4; i++) using (var next = Shown(plain)) Look(next);
+                bool before1 = board.All.Any(i => i.Cells == marked.Cells && !i.IsDeferred);
+                for (int i = 0; i < 6; i++) using (var next = Shown(picture)) Look(next);
+                Check("sees that it gets deferred", before1 && board.All.Any(i => i.Cells == marked.Cells && i.IsDeferred) && Now() == all);
+                deferred.Update(board.All, prices.League);
+                // The list, with more in it.
+                foreach (var name in new[] { "Omen of Whittling", "Omen of Sinistral Annulment", "Omen of Chaotic Effectiveness", "Omen of Bartering" }) deferred.Update([.. board.All, new([name], false, new(20, 0, 1, 1), 1, true)], prices.League);
+                deferred.Left(new(["Omen of the Hunt", "Omen of Reinforcements"], false, new(9, 9, 1, 1), 1), prices.League);
+                using var view = new DeferredView(picture.Size, logos, font, prices, deferred, found.Corner);
+                using var panel = view.Draw(0, out var at);
+                using var whole1 = Shown(picture);
+                using (var g = Graphics.FromImage(whole1)) g.DrawImage(panel, new Rectangle(at, panel.Size));
+                whole1.Save(Path.Combine(output, Path.GetFileNameWithoutExtension(path) + "_deferred.png"));
+                int rows = deferred.Of(prices.League).Count(d => d.Asked is null);
+                void ClickRow(double row) => view.Click(new((int)(100 * scale), (int)((42 + 27 * row) * scale)));
+                ClickRow(rows + 34.0 / 27 + 0.5);
+                Check("a click keeps the one it asks about", deferred.Of(prices.League).Count(d => d.Asked is null) == rows + 1);
+                view.Draw(0, out _).Dispose();
+                ClickRow(0.5);
+                Check("a click takes one off", deferred.Of(prices.League).Count == rows);
+            }
             // Other items, as after a reroll: the same ones two cells further, when there is room for that.
             if (board.Shown.Any(i => i.Cells.Right > 2)) { tags.Dispose(); continue; }
             using var rerolled = (Bitmap)picture.Clone();
@@ -238,8 +294,9 @@ static class PriceTest
                 g.DrawImage(picture, old with { X = (int)MathF.Round(old.X + two) }, old, GraphicsUnit.Pixel);
                 g.DrawImage(picture, old, old with { X = (int)MathF.Round(old.X + 3 * two) }, GraphicsUnit.Pixel);
             }
-            for (int i = 0; i < 4; i++) using (var next = Shown(rerolled)) Look(next);
-            Check("finds them two cells further after a reroll", Now() == all && board.Shown.All(i => i.Cells.X >= 2));
+            bool alone = false;
+            for (int i = 0; i < 9; i++) using (var next = Shown(rerolled)) { Look(next); alone |= board.Left is not null; }
+            Check("finds them two cells further after a reroll", !alone && Now() == all && board.Shown.All(i => i.Cells.X >= 2));
             tags.Dispose();
         }
         return lines;

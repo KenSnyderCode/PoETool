@@ -65,7 +65,13 @@ with six or more: the game's search has no way to tell those apart. All of it ca
 **Prices at a ritual.** Open the favours of a ritual and every item with a known market price shows it, with a bright frame
 around the ones from the price you set with the slider under the window. It knows the items by their pictures and uses the
 daily price list, so nothing is sent to the game or asked from the trade site. Prices are for one item, also on a stack, and
-`+` means that several items share the picture, so it can be worth more. Rare items show nothing.
+an amber frame with a question mark means it can also be a cheaper item: many omens are the same picture in another colour, and
+the game shows what you can't afford in grey. Hover it to see its name; the price is the most it can be. Rare items show nothing.
+
+**What you deferred.** Beside the ritual is a list of the favours you put off for later, with their prices; the ones that are back
+in this ritual are gold. Items with the game's sign for deferred ones get on it by themselves. When something worth a price leaves
+the window, it asks whether you deferred it: click it to keep it on the list. Click any other to take it off. The list is only in
+`deferred.json` next to the program.
 
 **Prices on runeshape combinations.** The rewards in an expedition's book of runeshape combinations get the same: the price
 of the whole reward is written on its line, after the runes, or on a scrap of paper beside it. It gets bolder with its worth: dark from 10 exalted,

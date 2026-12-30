@@ -26,7 +26,7 @@ class HotkeyTest : NativeWindow
 
         // Every millisecond or so, whether it is down: how long in all, and for how long at a time.
         double all = 0, longest = 0;
-        bool stop = false;
+        bool stop = false, held = false;
         var poll = new Thread(() =>
         {
             double since = -1, before = 0;
@@ -34,6 +34,8 @@ class HotkeyTest : NativeWindow
             {
                 double now = test.clock.Elapsed.TotalMilliseconds;
                 bool down = (GetAsyncKeyState(0x86) & 0x8000) != 0;
+                // Shift, Ctrl or a Windows key that the person at the keyboard holds makes it another combination.
+                held |= new[] { 0x10, 0x11, 0x12, 0x5B, 0x5C }.Any(key => (GetAsyncKeyState(key) & 0x8000) != 0);
                 if (down && since < 0) since = now;
                 if (down && since < now) { all += now - Math.Max(since, before); longest = Math.Max(longest, now - since); }
                 if (!down) since = -1;
@@ -49,8 +51,6 @@ class HotkeyTest : NativeWindow
         for (int i = 0; i < 6; i++) { keybd_event(0x86, 0, 0, 0); Wait(33); }
         keybd_event(0x86, 0, 2, 0);
         Wait(50);
-        Volatile.Write(ref stop, true);
-        poll.Join();
         Check($"a game does not get the presses: {test.seen.Count(s => !s.Up)}", !test.seen.Any(s => !s.Up));
         Check($"held for 600 ms, the key was down for {all:0} ms, and for {longest:0} ms at a time", longest < 25);
         Check($"the hotkey does its work once: {pressed}", pressed == 1);
@@ -58,8 +58,11 @@ class HotkeyTest : NativeWindow
         keybd_event(0x86, 0, 0, 0);
         keybd_event(0x86, 0, 2, 0);
         Wait(50);
+        Volatile.Write(ref stop, true);
+        poll.Join();
         Check($"and again when it is pressed again: {pressed}", pressed == 2);
         test.DestroyHandle();
+        if (Volatile.Read(ref held)) lines.Add("       somebody held Shift, Ctrl, Alt or Windows meanwhile, so this says nothing");
         return lines;
     }
 
