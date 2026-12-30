@@ -9,7 +9,7 @@ static class Native
     public const int SW_SHOWNOACTIVATE = 4;
     public const uint SWP_NOSIZE = 1, SWP_NOMOVE = 2, SWP_NOACTIVATE = 0x10;
     public static readonly nint HWND_TOPMOST = -1;
-    private const ushort VK_SHIFT = 0x10, VK_CONTROL = 0x11, VK_MENU = 0x12, VK_C = 0x43, VK_A = 0x41, VK_F = 0x46, VK_V = 0x56, VK_BACK = 8, VK_RETURN = 13;
+    private const ushort VK_SHIFT = 0x10, VK_CONTROL = 0x11, VK_MENU = 0x12, VK_LMENU = 0xA4, VK_RMENU = 0xA5, VK_C = 0x43, VK_A = 0x41, VK_F = 0x46, VK_V = 0x56, VK_BACK = 8, VK_RETURN = 13;
 
     [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
     [DllImport("user32.dll")] private static extern nint GetForegroundWindow();
@@ -41,6 +41,28 @@ static class Native
     [DllImport("user32.dll")] private static extern int GetSystemMetrics(int what);
 
     public static bool AltHeld => IsDown(VK_MENU);
+
+    /// The keys that change what others do, as Windows sees them now.
+    public static string HeldKeys
+    {
+        get
+        {
+            (ushort Key, string Name)[] all = [(VK_LMENU, "left Alt"), (VK_RMENU, "right Alt"), (VK_CONTROL, "Ctrl"), (VK_SHIFT, "Shift"), (0x5B, "Windows"), (0x5C, "right Windows")];
+            var held = all.Where(k => IsDown(k.Key)).Select(k => k.Name).ToList();
+            return held.Count == 0 ? "none" : string.Join(" + ", held);
+        }
+    }
+
+    /// The name of the program in front.
+    public static string FrontProgram
+    {
+        get
+        {
+            GetWindowThreadProcessId(GetForegroundWindow(), out uint process);
+            try { using var p = System.Diagnostics.Process.GetProcessById((int)process); return p.ProcessName; }
+            catch (Exception e) when (e is ArgumentException or InvalidOperationException) { return "nothing"; }
+        }
+    }
 
     private static bool IsDown(ushort key) => (GetAsyncKeyState(key) & 0x8000) != 0;
 
@@ -79,26 +101,27 @@ static class Native
     }
 
     /// Goes to the game's search box, replaces what is in it by the clipboard or by nothing, and leaves it again.
+    /// Alt must be up at every step: a key that is held comes back by itself, and Alt+Enter takes the game out of fullscreen.
     public static async Task PressSearch(bool paste)
     {
         const int Between = 30; // The game misses keys that come too soon.
         List<INPUT> Tap(params ushort[] keys) => [.. keys.SelectMany(k => new[] { Key(k), Key(k, up: true) })];
-        bool control = !IsDown(VK_CONTROL);
-        var first = new List<INPUT>();
-        if (IsDown(VK_SHIFT)) first.Add(Key(VK_SHIFT, up: true));
-        if (IsDown(VK_MENU)) first.Add(Key(VK_MENU, up: true));
-        if (control) first.Add(Key(VK_CONTROL));
+        INPUT[] altUp = [Key(VK_LMENU, up: true), Key(VK_RMENU, up: true)];
+        // On some keyboards the right Alt takes Ctrl with it, so Ctrl goes down after it.
+        List<INPUT> WithControl(ushort key) => [.. IsDown(VK_MENU) ? altUp : [], Key(VK_CONTROL), .. Tap(key)];
         try
         {
-            Send([.. first, .. Tap(VK_F)]);
+            if (IsDown(VK_SHIFT)) Send([Key(VK_SHIFT, up: true)]);
+            Send(WithControl(VK_F));
             await Task.Delay(Between);
-            Send(Tap(VK_A));
+            Send(WithControl(VK_A));
             await Task.Delay(Between);
-            if (paste) Send(Tap(VK_V));
+            if (paste) Send(WithControl(VK_V));
         }
         finally { Send([Key(VK_CONTROL, up: true)]); }
         await Task.Delay(Between);
-        Send(paste ? Tap(VK_RETURN) : Tap(VK_BACK, VK_RETURN));
+        // In one go with Enter, so nothing can come between.
+        Send([.. altUp, .. paste ? Tap(VK_RETURN) : Tap(VK_BACK, VK_RETURN)]);
     }
 
     /// Tells every program that a key is up, also when the player still holds it.
@@ -110,7 +133,7 @@ static class Native
     }
 
     private static INPUT Key(ushort key, bool up = false) =>
-        new() { Type = 1, Keyboard = new() { Key = key, Scan = (ushort)MapVirtualKey(key, 0), Flags = up ? 2u : 0 } };
+        new() { Type = 1, Keyboard = new() { Key = key, Scan = (ushort)MapVirtualKey(key, 0), Flags = (up ? 2u : 0) | (key == VK_RMENU ? 1u : 0) } };
 
     private static void Send(List<INPUT> keys)
     {

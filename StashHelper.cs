@@ -170,7 +170,10 @@ class StashHelper : IDisposable
                 if (Native.IsInFront(bar.Handle) || Native.IsInFront(list.Handle)) Native.BringToFront(gameWindow);
                 for (int i = 0; i < 40 && !Native.IsInFront(gameWindow); i++) await Task.Delay(10);
                 if (!Native.IsInFront(gameWindow) || !open) return;
+                string held = Native.HeldKeys;
+                var before = Native.GameArea();
                 await GameSearch.Fill(StashSearch.Text(terms));
+                Note(held, before);
                 unsent = false;
                 searchedAt = clock.ElapsedMilliseconds;
             }
@@ -178,6 +181,16 @@ class StashHelper : IDisposable
         }
         catch (Exception e) { say(e.Message); }
         finally { sending = false; }
+    }
+
+    /// Whether the game's window stayed as it was, to find out what goes wrong on other computers; not what was searched.
+    private static async void Note(string held, Rectangle? before)
+    {
+        await Task.Delay(700);
+        var after = Native.GameArea();
+        string result = after == before ? "window unchanged" : after is null ? $"the game left the front, {Native.FrontProgram} came" : $"window became {after}";
+        try { File.AppendAllText(Path.Combine(Installation.Home, "search-log.txt"), $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} PoETool {Updater.Current}, window {before}, held: {held}, {result}{Environment.NewLine}"); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
     public void Dispose()
