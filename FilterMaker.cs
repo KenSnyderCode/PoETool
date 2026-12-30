@@ -41,6 +41,7 @@ class FilterMaker(TradeItem item, TradeData data, double range)
         AddRest(s => s);
         AddEither(mustBeFractured: true);
         AddUnrevealed();
+        Split();
         return filters;
     }
 
@@ -86,6 +87,7 @@ class FilterMaker(TradeItem item, TradeData data, double range)
         AddRest(AsExplicit);
         AddEither(mustBeFractured: false);
         AddUnrevealed();
+        Split();
         return filters;
     }
 
@@ -124,6 +126,30 @@ class FilterMaker(TradeItem item, TradeData data, double range)
                 if (own is not null) group.Add(own);
             }
             if (group.Count == mod.Lines.Count) foreach (var f in group) f.Together = group;
+        }
+    }
+
+    /// The same on two modifiers is one sum to the trade site. Each is offered by itself all the same, and a hybrid as a
+    /// whole; what is picked of them is added up again for the search.
+    private void Split()
+    {
+        var split = new List<TradeFilter>();
+        foreach (var f in filters.Where(f => f.Kind is not ("pseudo" or "property") && f.Sources.Count > 1 && f.HasLimit && f.Option is null).ToList())
+        {
+            if (!f.Sources.All(s => s.Mod.IsRolled && s.Mod.Kind != "fractured" && (f.Kind == "explicit" || s.Mod.Kind == f.Kind))) continue;
+            var stat = f.Sources[0].Line.Stat;
+            var parts = f.Sources.Select(s => Make(new(stat, f.Kind, [s]))).ToList();
+            if (parts.Any(p => !p.HasLimit || p.Negated != f.Negated || p.Inverted != f.Inverted)) continue;
+            foreach (var p in parts) (p.On, p.Hidden, p.Extra, p.Parts) = (f.On, f.Hidden, f.Extra, parts);
+            int at = filters.IndexOf(f);
+            filters.RemoveAt(at);
+            filters.InsertRange(at, parts);
+            split.AddRange(parts);
+        }
+        foreach (var mod in split.Select(p => p.Sources[0].Mod).Distinct().Where(m => m.Lines.Count > 1))
+        {
+            var group = mod.Lines.Select(l => filters.FirstOrDefault(f => f.Kind == "explicit" && f.Sources is [var s] && ReferenceEquals(s.Line, l))).OfType<TradeFilter>().ToList();
+            if (group.Count == mod.Lines.Count && group.All(f => f.Together is null)) foreach (var f in group) f.Together = group;
         }
     }
 

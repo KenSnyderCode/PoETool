@@ -18,6 +18,10 @@ partial class TradeFilter
     public bool On, Hidden, Not;
     /// The filters for the lines of one modifier that are switched together, this one included.
     public List<TradeFilter>? Together;
+    /// The filters for the same thing on several modifiers, this one included. The site only knows what they add up to.
+    public List<TradeFilter>? Parts;
+    /// What the item has of it in all.
+    public double Whole => Parts?.Sum(p => p.Value) ?? Value;
     /// A modifier Exiled Exchange 2 only offers as part of a total or a property.
     public bool Extra;
     public double Value;
@@ -89,6 +93,25 @@ class TradeTerm(string on, string? off = null)
     public int Number;
     public Func<int, string>? Wording;
     public string Shown => Wording is { } w ? w(Number) : Text;
+    public virtual void Click() => IsOn = !IsOn;
+}
+
+/// One with three answers, where a click goes to the next. Any is like being off.
+class TradeChoice : TradeTerm
+{
+    private readonly string what;
+    /// Null for any.
+    public bool? Answer { get; private set; }
+
+    public TradeChoice(string what, bool? answer) : base(what)
+    {
+        this.what = what;
+        Wording = _ => $"{this.what}: {(Answer is { } yes ? yes ? "yes" : "no" : "any")}";
+        Choose(answer);
+    }
+
+    public override void Click() => Choose(Answer switch { null => true, true => false, false => null });
+    private void Choose(bool? answer) => (Answer, IsOn) = (answer, answer is not null);
 }
 
 /// One tab: a set of filters to choose from.
@@ -97,11 +120,12 @@ partial class TradePreset
     public required string Name;
     public required TradeItem Item;
     public List<TradeFilter> Filters = [];
-    private TradeTerm? kindOnly, level, quality, sockets, plain, rarity, tier, area;
+    private TradeTerm? kindOnly, level, quality, sockets, rarity, tier, area;
+    private TradeChoice? corrupted;
     /// Whether this looks for the very base, to craft on.
     private bool exact;
 
-    public IEnumerable<TradeTerm> Terms => new[] { kindOnly, rarity, area, level, quality, sockets, tier, plain }.OfType<TradeTerm>();
+    public IEnumerable<TradeTerm> Terms => new[] { kindOnly, rarity, area, level, quality, sockets, tier, corrupted }.OfType<TradeTerm>();
 
     private static readonly Dictionary<string, (string Id, string Name)> Kinds = new()
     {
@@ -155,7 +179,8 @@ partial class TradePreset
         if (Item.Unidentified) tier = Item.UnidentifiedTier > 0
             ? new("") { Number = Item.UnidentifiedTier, Wording = n => $"Unidentified tier {n}+", IsOn = Item.UnidentifiedTier >= 5 } : new("Unidentified") { IsOn = Item.IsUnique };
         // Many waystones are corrupted for more on them, and they are used up all the same.
-        if (!Item.Corrupted) plain = new("Not corrupted") { IsOn = !Item.IsWaystone };
+        // Of others a clean one sells for at least as much as a corrupted one, so for those any will do; but magic jewels are bought to work on.
+        if (!Item.Sanctified) corrupted = new("Corrupted", Item.Corrupted ? MagicJewel ? true : null : Item.IsWaystone ? null : false);
         if (MagicJewel || (exact && !Item.IsWombgift && (Item.Rarity == "Normal" || Item.Rarity == "Magic" && !ByName(Item)))) rarity = new(Item.Rarity);
     }
 
@@ -186,8 +211,7 @@ partial class TradePreset
         if (area is { IsOn: true }) Set("misc_filters", "area_level", "min", area.Number);
         if (!Item.Sanctified && !Item.IsTrialKey)
         {
-            if (plain is { IsOn: true }) Set("misc_filters", "corrupted", "option", "false");
-            if (Item.Corrupted && MagicJewel) Set("misc_filters", "corrupted", "option", "true");
+            if (corrupted?.Answer is { } yes) Set("misc_filters", "corrupted", "option", yes ? "true" : "false");
             if (Item.Corrupted && !Item.TwiceCorrupted && !Item.IsWaystone) Set("misc_filters", "twice_corrupted", "option", "false");
             if (!Item.IsUnique && (!Item.Corrupted || MagicJewel)) Set("misc_filters", "sanctified", "option", "false");
         }
@@ -195,10 +219,16 @@ partial class TradePreset
         if (!Item.Mirrored && !Item.IsUnique && !Item.IsTrialKey) Set("misc_filters", "mirrored", "option", "false");
 
         JsonArray all = [], groups = [new JsonObject { ["type"] = "and", ["filters"] = all }], none = [];
-        foreach (var f in Filters)
+        foreach (var one in Filters)
         {
             // Left out rather than sent switched off: the site refuses searches that are too big.
-            if (!f.On) continue;
+            if (!one.On) continue;
+            var f = one;
+            if (one.Parts?.Where(p => p.On).ToList() is { Count: > 1 } picked)
+            {
+                if (one != picked[0]) continue;
+                f = Added(picked);
+            }
             if (Own.TryGetValue(f.Ids[0], out var name))
             {
                 var group = name.StartsWith("map_") ? "map_filters" : "equipment_filters";
@@ -215,6 +245,14 @@ partial class TradePreset
         query["filters"] = filters;
         return new JsonObject { ["query"] = query, ["sort"] = new JsonObject { ["price"] = "asc" } };
     }
+
+    /// One filter for all that is picked of the same. Whatever has no lower limit adds nothing to it; an upper one needs all of theirs.
+    private static TradeFilter Added(List<TradeFilter> picked) => new()
+    {
+        Ids = picked[0].Ids, Text = picked[0].Text, Kind = picked[0].Kind, Inverted = picked[0].Inverted,
+        Min = picked.Any(p => p.Min is not null) ? Math.Round(picked.Sum(p => p.Min ?? 0), 2) : null,
+        Max = picked.All(p => p.Max is not null) ? Math.Round(picked.Sum(p => p.Max!.Value), 2) : null,
+    };
 
     private static JsonObject One(TradeFilter f, string id)
     {

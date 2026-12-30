@@ -572,6 +572,8 @@ static class PriceTest
             bool search = request.Method == HttpMethod.Post;
             await File.AppendAllTextAsync(Path.Combine(folder, "asked.txt"), $"{request.Method} {request.RequestUri}\n{(request.Content is { } c ? await c.ReadAsStringAsync(stop) : "")}\n", stop);
             var error = Path.Combine(folder, "error.json");
+            // Refuses only searches with one of these words in them.
+            if (File.Exists(Path.Combine(folder, "refuse.txt")) && !(search && File.ReadAllLines(Path.Combine(folder, "refuse.txt")).Any((await request.Content!.ReadAsStringAsync(stop)).Contains))) error = "none";
             var answer = new HttpResponseMessage(File.Exists(error) ? HttpStatusCode.BadRequest : HttpStatusCode.OK)
                 { Content = new StringContent(await File.ReadAllTextAsync(File.Exists(error) ? error : Path.Combine(folder, search ? "search.json" : "fetch.json"), stop), Encoding.UTF8, "application/json") };
             answer.Headers.Add("x-rate-limit-rules", "Ip");

@@ -57,6 +57,9 @@ record SearchResult(List<Listing> Offers, int Total, string Id);
 /// Something went wrong that the player should read.
 class TradeSiteException(string message) : Exception(message);
 
+/// The search asks for more than the site allows without a login.
+class TooComplexException() : TradeSiteException("The trade site only takes small searches without a login right now. Untick something, or use \"Open trade site\" if you are logged in there.");
+
 /// Searches the trade site the way Exiled Exchange 2 does. One search for each time the player asks, never by itself,
 /// within the limits the site gives; nothing is kept beyond a few minutes in memory.
 class TradeSite : IDisposable
@@ -101,8 +104,27 @@ class TradeSite : IDisposable
         foreach (var old in recent.Where(r => DateTime.UtcNow - r.Value.At > Fresh).Select(r => r.Key).ToList()) recent.Remove(old);
         if (recent.TryGetValue(league + body, out var had)) return had.Result;
 
-        var found = await Ask(searches, () => new(HttpMethod.Post, $"{Home}/api/trade2/search/{Uri.EscapeDataString(league)}")
-            { Content = new StringContent(body, Encoding.UTF8, "application/json") }, waiting, stop);
+        JsonNode found;
+        if (DateTime.UtcNow > smallUntil) small = 0;
+        Dictionary<string, string> left;
+        while (true)
+        {
+            var asked = preset.Request();
+            left = MakeSmaller(asked, small);
+            var sent = asked.ToJsonString();
+            try
+            {
+                found = await Ask(searches, () => new(HttpMethod.Post, $"{Home}/api/trade2/search/{Uri.EscapeDataString(league)}")
+                    { Content = new StringContent(sent, Encoding.UTF8, "application/json") }, waiting, stop);
+                break;
+            }
+            catch (TooComplexException)
+            {
+                Log($"too complex: step {small}, {CountFilters(asked)}");
+                if (small == LeftOut.Length) throw;
+                (small, smallUntil) = (small + 1, DateTime.UtcNow.AddHours(1));
+            }
+        }
         var id = found["id"]?.GetValue<string>() ?? throw new TradeSiteException("The trade site gave an answer PoETool does not understand.");
         var ids = found["result"]?.AsArray().Select(r => r!.GetValue<string>()).ToList() ?? [];
         var offers = new List<Listing>();
@@ -114,7 +136,7 @@ class TradeSite : IDisposable
             // The cheapest ones are there already; that will do.
             catch (TradeSiteException) when (result is not null) { break; }
             foreach (var one in answer["result"]?.AsArray() ?? [])
-                if (one is JsonObject o && Read(o, preset.Item, data) is { } listing) offers.Add(listing);
+                if (one is JsonObject o && Fits(o["item"], left) && Read(o, preset.Item, data) is { } listing) offers.Add(listing);
             Keep();
             soFar(result!);
         }
@@ -127,6 +149,53 @@ class TradeSite : IDisposable
             recent[league + body] = (DateTime.UtcNow, result);
         }
     }
+
+    // ---- Searches the site finds too big.
+
+    /// What a search can do without, as the offers say it themselves: first what hardly any offer is, then the rest.
+    private static readonly (string Group, string Name)[][] LeftOut =
+    [
+        [("misc_filters", "sanctified"), ("misc_filters", "mirrored"), ("misc_filters", "twice_corrupted"), ("misc_filters", "fractured_item"), ("trade_filters", "collapse")],
+        [("misc_filters", "corrupted"), ("type_filters", "rarity")],
+    ];
+    /// How much of that is left out. Kept for an hour, so that not every search is refused first.
+    private int small;
+    private DateTime smallUntil;
+
+    /// Takes the first `steps` of those out of a search. Gives back what they asked for, to check it on the offers.
+    private static Dictionary<string, string> MakeSmaller(JsonObject request, int steps)
+    {
+        var left = new Dictionary<string, string>();
+        var filters = request["query"]!["filters"]!.AsObject();
+        foreach (var (group, name) in LeftOut.Take(steps).SelectMany(s => s))
+        {
+            if (filters[group]?["filters"] is not JsonObject inner || inner[name] is not { } filter) continue;
+            left[name] = filter["option"]!.GetValue<string>();
+            inner.Remove(name);
+            if (inner.Count == 0) filters.Remove(group);
+        }
+        return left;
+    }
+
+    /// Whether an offer is what the left out filters asked for.
+    private static bool Fits(JsonNode? item, Dictionary<string, string> left)
+    {
+        bool Is(string flag) => item?[flag] is JsonValue v && v.TryGetValue(out bool yes) && yes;
+        return left.All(l => l.Key switch
+        {
+            "sanctified" => Is("sanctified") == (l.Value == "true"),
+            "mirrored" => Is("duplicated") == (l.Value == "true"),
+            "twice_corrupted" => Is("doubleCorrupted") == (l.Value == "true"),
+            "fractured_item" => Is("fractured") == (l.Value == "true"),
+            "corrupted" => (Is("corrupted") || Is("doubleCorrupted")) == (l.Value == "true"),
+            "rarity" => item?["rarity"]?.GetValue<string>().ToLowerInvariant() is not { } rarity || (l.Value == "nonunique" ? rarity != "unique" : rarity == l.Value),
+            _ => true,
+        });
+    }
+
+    private static string CountFilters(JsonObject request) =>
+        $"{request["query"]!["stats"]!.AsArray().Sum(g => g!["filters"]!.AsArray().Count)} modifiers in {request["query"]!["stats"]!.AsArray().Count} groups, "
+        + $"{request["query"]!["filters"]!.AsObject().Sum(g => g.Value!["filters"]!.AsObject().Count)} others";
 
     private async Task<JsonNode> Ask(RateLimit limit, Func<HttpRequestMessage> request, Action<int> waiting, CancellationToken stop)
     {
@@ -160,7 +229,9 @@ class TradeSite : IDisposable
             try { json = JsonNode.Parse(text); } catch (JsonException) { }
             if (response.StatusCode == HttpStatusCode.TooManyRequests)
                 throw new TradeSiteException($"Too many searches for now. The trade site asks to wait {Math.Ceiling(limit.Wait().TotalSeconds)} seconds.");
-            if (json?["error"]?["message"]?.GetValue<string>() is { } problem) throw new TradeSiteException("The trade site says: " + problem);
+            var problem = json?["error"]?["message"]?.GetValue<string>();
+            if (limit == searches && problem?.Contains("too complex", StringComparison.OrdinalIgnoreCase) == true) throw new TooComplexException();
+            if (problem is not null) throw new TradeSiteException("The trade site says: " + problem);
             if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized) throw new TradeSiteException("The trade site does not accept searches from PoETool. \"Open trade site\" still works.");
             if (!response.IsSuccessStatusCode || json is null) throw new TradeSiteException($"The trade site has a problem right now (error {(int)response.StatusCode}).");
             return json;

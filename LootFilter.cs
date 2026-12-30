@@ -37,7 +37,7 @@ static partial class LootFilter
         public bool Changed;
     }
 
-    /// The new filter text and what moved. Drops worth `best` divines get the best look and sound. Uniques worth less than uniquesFrom exalted are hidden; 0 leaves that to the filter.
+    /// The new filter text and what moved. Drops worth `best` divines get the best look and sound. Uniques and lineage gems worth less than uniquesFrom exalted are hidden; 0 leaves that to the filter.
     /// Throws InvalidDataException when the filter has no price tiers.
     public static (string Text, List<Move> Moves) Build(string source, string sourceName, Prices prices, double best, int uniquesFrom = 0)
     {
@@ -62,7 +62,7 @@ static partial class LootFilter
         foreach (var group in groups)
         {
             var tiers = group.ToDictionary(t => t.Name);
-            if (group.Key == Lineage) cheapGems = TakeCheapGems(group.ToList(), prices, !groups.Any(g => g.Key == "currency" && g.Any(t => t.Name == "e" && t.Shown)), moves);
+            if (group.Key == Lineage) cheapGems = TakeCheapGems(group.ToList(), prices, !groups.Any(g => g.Key == "currency" && g.Any(t => t.Name == "e" && t.Shown)), uniquesFrom, moves);
             if (group.Key == "uniques") SortUniques(tiers, prices, top, uniquesFrom, moves);
             else SortItems(tiers, prices, steps, moves);
         }
@@ -204,16 +204,18 @@ static partial class LootFilter
     private const string Lineage = "gems->lineage";
 
     /// NeverSink shows every lineage gem in every filter. The filters that hide currency worth less than an exalted hide
-    /// those gems as well. Few of them are traded, so with few trades it has to be among NeverSink's cheapest too.
-    private static List<string> TakeCheapGems(List<Tier> tiers, Prices prices, bool strict, List<Move> moves)
+    /// those gems as well, and with a limit for uniques the gems worth less than that go too: they are sold one by one just
+    /// the same. Few of them are traded, so with few trades it has to be among NeverSink's cheapest too.
+    private static List<string> TakeCheapGems(List<Tier> tiers, Prices prices, bool strict, int from, List<Move> moves)
     {
         var cheap = new List<string>();
-        if (!strict) return cheap;
+        if (!strict && from == 0) return cheap;
         var last = tiers.MaxBy(t => Array.IndexOf(Ladder, t.Name));
         foreach (var tier in tiers)
             foreach (var item in tier.Items.ToList())
             {
-                if (!prices.Items.TryGetValue(item, out var price) || price[0] > 1 || price[1] < (tier == last ? 3 : FewTrades)) continue;
+                if (!prices.Items.TryGetValue(item, out var price) || price[1] < (tier == last ? 1 : FewTrades)) continue;
+                if (!(strict && price[0] <= 1) && price[0] >= from) continue;
                 tier.Items.Remove(item);
                 tier.Changed = true;
                 cheap.Add(item);

@@ -56,10 +56,11 @@ buttons and the list, `StashHelper.cs` shows them and fills in the search box,
   of them is hidden
 - A unique's base can hide several uniques. If all are valuable it gets the top tiers; if only some are (Heavy
   Belt can be Headhunter), it gets FilterBlade's calmer "might be good" sound and blue star
-- "Hide uniques worth less than" (off at first) is for people who don't want to list cheap uniques one by one. A base
+- "Hide uniques & lineage under" (off at first) is for people who don't want to list cheap things one by one. A base
   stays when any unique it can be is worth the amount. Uniques with special features, such as a corrupted
   enchantment or extra sockets, still show, because their price can be very different. Stackable things are not affected
-- Lineage gems worth an exalted or less are hidden in Very Strict and up, where cheap currency is hidden too
+- Lineage gems worth an exalted or less are hidden in Very Strict and up, where cheap currency is hidden too.
+  With the setting above on, every filter hides those worth less than that
 - Items with few trades stay where NeverSink put them. Uncut gems and waystones are not touched
 - Normal bases that are worth a lot are highlighted, by item level. Nobody publishes their prices, so this is a list,
   `data/bases.json`, kept by hand; the daily price update sends it to everyone. It started as NeverSink's own list of
@@ -69,6 +70,12 @@ buttons and the list, `StashHelper.cs` shows them and fills in the search box,
 
 A file with one of the filters' names that PoETool did not make is left alone. The game drops a filter completely over one
 bad line, so every filter is checked before it is written.
+
+## Searches the trade site finds too complex
+
+Without a login the site refuses searches with too many conditions, and on 2026-12-29 that limit got much lower. A refused
+search is sent again without the ones the offers answer themselves (mirrored, sanctified, corrupted, rarity and so on), at
+most twice for a click, and those are checked on the offers instead. The size that worked is kept for an hour.
 
 ## Searching waystones by modifiers
 

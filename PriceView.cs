@@ -461,10 +461,10 @@ partial class PriceView : PanelView
         if (Pointed is { } o)
         {
             var value = o.ValueFor(f);
-            text = value is not { } v ? "–" : f.HasLimit ? Number(v) : "yes";
+            text = value is not { } v ? "–" : f.HasLimit ? (f.Parts is null ? "" : "Σ ") + Number(v) : "yes";
             if (value is null) (ink, border) = (Rgb(0x8a8272), Rgb(0x463a25));
-            else if (f.HasLimit && Math.Abs(value.Value - f.Value) >= (f.Places == Decimals.None ? 0.5 : 0.005))
-                (ink, border, back) = value.Value > f.Value != f.LowerIsBetter ? (Better, Rgb(0x4c8f4c), Rgb(0x0c1a0c)) : (Worse, Rgb(0x96503f), Rgb(0x1f0e0a));
+            else if (f.HasLimit && Math.Abs(value.Value - f.Whole) >= (f.Places == Decimals.None ? 0.5 : 0.005))
+                (ink, border, back) = value.Value > f.Whole != f.LowerIsBetter ? (Better, Rgb(0x4c8f4c), Rgb(0x0c1a0c)) : (Worse, Rgb(0x96503f), Rgb(0x1f0e0a));
             else (ink, border) = (Color.White, Rgb(0x8a8a8a));
         }
         else if (typing?.Filter == f) text = typing.Text;
@@ -579,8 +579,9 @@ partial class PriceView : PanelView
                 var id = "t" + t.Shown;
                 DrawTick(g, x + 7, y + High / 2, 11, on);
                 Text(g, t.Shown, Size, on ? Color.White : Hover == id ? Rgb(0xcfc4ab) : Rgb(0x8a857b), x + Before, y + High / 2);
-                Spots.Add(new(new(x - 6, y, w + 12, High), () => { t.IsOn = !t.IsOn; Touch(); }, steps =>
+                Spots.Add(new(new(x - 6, y, w + 12, High), () => { t.Click(); Touch(); }, steps =>
                 {
+                    if (t is TradeChoice) { t.Click(); Touch(); return; }
                     if (t.Wording is null) return;
                     (t.Number, t.IsOn) = (Math.Clamp(t.Number + steps, 1, 100), true);
                     Touch();
@@ -620,7 +621,7 @@ partial class PriceView : PanelView
         var offers = result!.Offers;
         if (offers.Count == 0)
         {
-            Centred(g, "Nobody sells one like it", 22, Dim(Gold), y + 17);
+            Centred(g, result.Total > 0 ? "None of the cheapest offers fits" : "Nobody sells one like it", 22, Dim(Gold), y + 17);
             Centred(g, "Untick something, or lower a number with the mouse wheel", 17, Dim(Hint), y + 42);
             return y + 56;
         }

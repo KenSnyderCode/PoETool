@@ -43,7 +43,7 @@ class SettingsWindow : DarkWindow
         get = AddButton("", 246, 237 + more, 170, 36);
         get.Click += (_, _) => SwitchFilter();
         filterHint = AddText("", 24, 280 + more, 392, 42, Dim);
-        var hide = AddCheck("Hide uniques worth less than", 24, 324 + more, 212, settings.HideCheapUniques);
+        var hide = AddCheck("Hide uniques && lineage under", 24, 324 + more, 212, settings.HideCheapUniques);
         var from = new NumericUpDown
         {
             Bounds = new Rectangle(238, 325 + more, 62, 26), Minimum = 2, Maximum = 9999, Value = Math.Clamp(settings.UniquesFrom, 2, 9999),

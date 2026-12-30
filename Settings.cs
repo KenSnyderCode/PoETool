@@ -15,7 +15,7 @@ class Settings
     public bool KeepReads { get; set; }
     /// Whether to keep the PoETool loot filters in the game's folder up to date.
     public bool LiveFilters { get; set; }
-    /// Whether those filters hide uniques worth less than UniquesFrom exalted, as each has to be sold on its own.
+    /// Whether those filters hide uniques and lineage gems worth less than UniquesFrom exalted, as each has to be sold on its own.
     public bool HideCheapUniques { get; set; }
     public int UniquesFrom { get; set; } = 10;
 
