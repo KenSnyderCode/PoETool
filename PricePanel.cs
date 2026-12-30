@@ -3,7 +3,9 @@ using System.Diagnostics;
 namespace PoETool;
 
 /// The price check's window, over the game. It takes the keyboard and the mouse while it is open, so nothing
-/// that is clicked or typed here reaches the game. Esc or a click beside it closes it.
+/// that is clicked or typed here reaches the game. Esc or a click beside it closes it. It can be dragged by any part
+/// that is not there to click on, such as the item's name.
+/// With a click on its pin it stays, and the game gets the keyboard and the mouse back; another click closes it.
 class PricePanel : Form
 {
     private readonly PanelView view;
@@ -14,6 +16,11 @@ class PricePanel : Form
     private readonly System.Windows.Forms.Timer animation = new() { Interval = 30 };
     private readonly Stopwatch clock = Stopwatch.StartNew();
     private bool wasActive, closing, giveBack, released;
+    /// Which window had the keyboard before a number was typed in this one while it was pinned.
+    private nint lender;
+    /// While it is dragged: how far its corner is from the mouse.
+    private Size? grip;
+    private readonly System.Windows.Forms.Timer pointing = new() { Interval = 30 };
 
     public event Action<string, string>? TravelWanted;
     public event Action? SignInWanted;
@@ -30,10 +37,77 @@ class PricePanel : Form
         backdrop.MouseDown += (_, _) => Close();
         animation.Tick += (_, _) => Draw();
         view.Changed += Draw;
+        void Done() { if (!IsPinned) BeginInvoke(Close); }
         view.CloseWanted += () => BeginInvoke(Close);
-        view.TravelWanted += (page, offer) => { TravelWanted?.Invoke(page, offer); BeginInvoke(Close); };
-        view.SignInWanted += () => { SignInWanted?.Invoke(); BeginInvoke(Close); };
-        view.OpenWanted += link => { CraftOfExile.OpenLink(link); BeginInvoke(Close); };
+        view.PinWanted += () => BeginInvoke(IsPinned ? Close : Pin);
+        view.TravelWanted += (page, offer) => { TravelWanted?.Invoke(page, offer); Done(); };
+        view.SignInWanted += () => { SignInWanted?.Invoke(); Done(); };
+        view.OpenWanted += link => { CraftOfExile.OpenLink(link); Done(); };
+    }
+
+    /// Explains the underlined words when the mouse is on them.
+    public void Explain(string fontPath, Keywords keywords)
+    {
+        popups = new(game, fontPath, keywords);
+        pointing.Tick += (_, _) =>
+        {
+            var mouse = Cursor.Position;
+            // Not when something else lies over it there.
+            bool here = grip is null && Visible && Native.WindowAt(mouse) == Handle;
+            var at = new Point(mouse.X - game.X, mouse.Y - game.Y);
+            popups.Follow(at, here ? view.KeywordAt(at) : null);
+        };
+        pointing.Start();
+    }
+    private KeywordPopups? popups;
+
+    public bool IsPinned => view.IsPinned;
+    public event Action? Pinned;
+    /// The keyboard went to one that is pinned, so this one stays until it comes back or goes elsewhere.
+    public bool IsWaiting { get; private set; }
+
+    private void Pin()
+    {
+        if (closing || IsPinned) return;
+        view.IsPinned = true;
+        // From now on clicks leave the keyboard with the game.
+        UpdateStyles();
+        backdrop.Dispose();
+        Draw();
+        Pinned?.Invoke();
+        Native.BringToFront(gameWindow);
+    }
+
+    protected override bool ShowWithoutActivation => IsPinned;
+
+    /// For a pinned one: only while the game is in front.
+    public void Appear(bool show)
+    {
+        if (closing || show == Visible) return;
+        Visible = show;
+        if (!show) { popups?.Close(); return; }
+        Draw();
+        Raise();
+    }
+
+    public void StayOutOfPictures(bool stay) { if (IsHandleCreated && !closing) Native.HideFromPictures(Handle, stay); }
+
+    public void Raise() => Native.SetWindowPos(Handle, Native.HWND_TOPMOST, 0, 0, 0, 0, Native.SWP_NOSIZE | Native.SWP_NOMOVE | Native.SWP_NOACTIVATE);
+
+    /// The keyboard goes to a pinned one for as long as a number is typed there.
+    private void LendKeyboard()
+    {
+        if (!IsPinned) return;
+        bool mine = Native.IsInFront(Handle);
+        if (view.IsTyping && !mine) { lender = Native.FrontWindow; Native.BringToFront(Handle); }
+        else if (!view.IsTyping && mine) Native.BringToFront(lender != 0 && Native.IsWindowVisible(lender) ? lender : gameWindow);
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        const int MouseActivate = 0x21, NoActivate = 3;
+        if (m.Msg == MouseActivate && IsPinned) { m.Result = NoActivate; return; }
+        base.WndProc(ref m);
     }
 
     protected override CreateParams CreateParams
@@ -41,10 +115,13 @@ class PricePanel : Form
         get
         {
             var p = base.CreateParams;
-            p.ExStyle |= Native.WS_EX_LAYERED | Native.WS_EX_TOOLWINDOW | Native.WS_EX_TOPMOST;
+            p.ExStyle |= Native.WS_EX_LAYERED | Native.WS_EX_TOOLWINDOW | Native.WS_EX_TOPMOST | (view?.IsPinned == true ? Native.WS_EX_NOACTIVATE : 0);
             return p;
         }
     }
+
+    /// For tests.
+    public int PanelLeft => view.Inset.X;
 
     public void Open()
     {
@@ -67,28 +144,75 @@ class PricePanel : Form
     {
         base.OnActivated(e);
         wasActive = true;
+        IsWaiting = false;
     }
 
     protected override void OnDeactivate(EventArgs e)
     {
         base.OnDeactivate(e);
-        if (wasActive && !closing) BeginInvoke(Close);
+        if (closing) return;
+        if (IsPinned) { view.FinishTyping(false); return; }
+        if (wasActive) BeginInvoke(() =>
+        {
+            if (IsPinned) return;
+            if (Application.OpenForms.OfType<PricePanel>().Any(p => p.IsPinned && Native.IsInFront(p.Handle))) IsWaiting = true;
+            else Close();
+        });
     }
 
     protected override void OnMouseMove(MouseEventArgs e)
     {
+        if (grip is { } from)
+        {
+            var corner = view.DragTo(Native.MessageMouse + from);
+            Native.SetWindowPos(Handle, 0, game.X + corner.X - view.Inset.X, game.Y + corner.Y - view.Inset.Y, 0, 0, Native.SWP_NOSIZE | Native.SWP_NOACTIVATE | Native.SWP_NOZORDER);
+            return;
+        }
         view.Move(e.Location);
-        Cursor = view.IsClickable(e.Location) ? Cursors.Hand : Cursors.Default;
+        Cursor = view.IsClickable(e.Location) ? Cursors.Hand : Cursors.SizeAll;
     }
 
     protected override void OnMouseLeave(EventArgs e) => view.Move(new Point(-1, -1));
 
     protected override void OnMouseDown(MouseEventArgs e)
     {
-        if (e.Button == MouseButtons.Left) view.Click(e.Location);
+        if (e.Button != MouseButtons.Left) return;
+        bool grabbed = !view.IsClickable(e.Location);
+        // Drawing takes a moment, and the mouse may be further by then.
+        var from = new Size(view.Corner) - new Size(Native.MessageMouse);
+        if (IsPinned) Raise();
+        view.Click(e.Location);
+        LendKeyboard();
+        if (!grabbed) return;
+        popups?.Close();
+        // Without the card of an offer beside it.
+        view.Move(new Point(-1, -1));
+        grip = from;
     }
 
-    protected override void OnMouseWheel(MouseEventArgs e) => view.Wheel(e.Location, Math.Sign(e.Delta));
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        if (e.Button == MouseButtons.Left) LetGo();
+    }
+
+    protected override void OnMouseCaptureChanged(EventArgs e)
+    {
+        base.OnMouseCaptureChanged(e);
+        LetGo();
+    }
+
+    private void LetGo()
+    {
+        if (grip is null) return;
+        grip = null;
+        // An offer's card may have to go on the other side now.
+        Draw();
+    }
+
+    protected override void OnMouseWheel(MouseEventArgs e)
+    {
+        if (grip is null) view.Wheel(e.Location, Math.Sign(e.Delta));
+    }
 
     protected override bool ProcessCmdKey(ref Message m, Keys pressed)
     {
@@ -97,8 +221,10 @@ class PricePanel : Form
             if (pressed is Keys.Escape or Keys.Enter or Keys.Tab) view.FinishTyping(pressed != Keys.Escape);
             // The rest comes back as characters.
             else return false;
+            LendKeyboard();
             return true;
         }
+        if (IsPinned) return true;
         if (pressed == Keys.Escape) Close();
         // Not when it is still held from opening this.
         else if ((pressed & ~Keys.Alt) == (key & ~Keys.Alt)) { if (!Hotkey.IsRepeat() || released) Close(); }
@@ -123,6 +249,8 @@ class PricePanel : Form
         base.OnFormClosing(e);
         closing = true;
         animation.Dispose();
+        pointing.Dispose();
+        popups?.Dispose();
         // Back to the game, unless the player went somewhere else.
         giveBack = Native.IsInFront(Handle);
         if (giveBack)

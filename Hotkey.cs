@@ -55,8 +55,12 @@ class Hotkey : NativeWindow, IDisposable
         if (key is Keys.None or Keys.ControlKey or Keys.ShiftKey or Keys.Menu or Keys.LWin or Keys.RWin) return false;
         // The game's own copy keys, and Alt+F4.
         if (key == Keys.F4 || (key == Keys.C && keys.HasFlag(Keys.Control))) return false;
+        if (IsForSearch(keys)) return false;
         return (keys & Keys.Modifiers) != 0 || key is >= Keys.F1 and <= Keys.F24;
     }
+
+    /// The keys that fill in the game's search box, see Native.PressSearch. As a hotkey they would come to us instead.
+    public static bool IsForSearch(Keys keys) => keys.HasFlag(Keys.Control) && !keys.HasFlag(Keys.Shift) && (keys & Keys.KeyCode) is Keys.F or Keys.A or Keys.V;
 
     private static Keys Parse(string name, Keys usual)
     {

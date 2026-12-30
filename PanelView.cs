@@ -52,6 +52,8 @@ abstract class PanelView : IDisposable
     /// Something looks different now.
     public event Action? Changed;
     public event Action? CloseWanted;
+    /// A click on the pin.
+    public event Action? PinWanted;
     public event Action<string>? OpenWanted;
     /// To the hideout of an offer: the page it is on, and its id there.
     public event Action<string, string>? TravelWanted;
@@ -75,6 +77,61 @@ abstract class PanelView : IDisposable
     public abstract Task Search();
     /// Everything as it is now. `corner` is where it goes in the game.
     public abstract Bitmap Draw(double time, out Point corner);
+
+    /// Where the player dragged it to; null when it is still at the item. And where it is, in the game.
+    private Point? dragged;
+    private Rectangle placed;
+
+    /// Where the panel goes: at `usual`, or where the player put it, but always all of it in the game.
+    protected Point Placed(PointF usual, Size size)
+    {
+        placed = new(Inside(dragged ?? usual, size), size);
+        return placed.Location;
+    }
+
+    private Point Inside(PointF corner, Size size) =>
+        new((int)Math.Clamp(corner.X, 0, Math.Max(0, Game.Width - size.Width)), (int)Math.Clamp(corner.Y, 0, Math.Max(0, Game.Height - size.Height)));
+
+    public Point Corner => placed.Location;
+    public Rectangle Place => placed;
+    /// Stays open while the game goes on; it has a frame, and its pin is a cross.
+    public bool IsPinned;
+    /// The keyword on the item under a point of the picture, and where it is in the game.
+    public virtual (string Id, RectangleF Area)? KeywordAt(Point inGame) => null;
+    /// How far it is from the corner of the whole picture, which can have room for a card on the left, and has a frame when pinned.
+    public Point Inset => Origin;
+
+    /// Such as the game puts around a tooltip that is pinned.
+    protected Bitmap Framed(Bitmap whole, ref Point corner)
+    {
+        if (!IsPinned) return whole;
+        float gap = 2 * Scale, line = 3 * Scale;
+        int room = (int)MathF.Ceiling(gap + line);
+        var framed = new Bitmap(whole.Width + 2 * room, whole.Height + 2 * room, PixelFormat.Format32bppPArgb);
+        using (whole)
+        using (var g = Graphics.FromImage(framed))
+        {
+            var panel = new RectangleF(room + Origin.X, room + Origin.Y, placed.Width, placed.Height);
+            var outside = RectangleF.Inflate(panel, gap + line, gap + line);
+            using (var brush = new LinearGradientBrush(RectangleF.Inflate(outside, 1, 1), Rgb(0x7a6946), Rgb(0x4d4838), 90f)) g.FillRectangle(brush, outside);
+            using (var black = new SolidBrush(Color.Black)) g.FillRectangle(black, RectangleF.Inflate(panel, gap, gap));
+            g.CompositingMode = CompositingMode.SourceCopy;
+            using (var clear = new SolidBrush(Color.Transparent)) g.FillRectangle(clear, Rectangle.Round(panel));
+            g.CompositingMode = CompositingMode.SourceOver;
+            g.DrawImage(whole, new Rectangle(room, room, whole.Width, whole.Height));
+        }
+        Origin.Offset(room, room);
+        corner.Offset(-room, -room);
+        return framed;
+    }
+
+    /// Gives back where it can go; the picture stays the same.
+    public Point DragTo(Point corner)
+    {
+        dragged = Inside(corner, placed.Size);
+        placed.Location = dragged.Value;
+        return dragged.Value;
+    }
 
     public void Move(Point at)
     {
@@ -219,6 +276,43 @@ abstract class PanelView : IDisposable
         Text(g, text, 22, Rgb(0xffe9b8), area.X + 34, area.Y + h / 2);
         Spots.Add(new(area, click ?? (() => _ = Search()), Id: "go"));
         return y + h + 4;
+    }
+
+    /// The pin in the corner that ends at `right`. On an item's tooltip the game has drawn one there already.
+    protected void DrawPin(Graphics g, float right, float top, bool drawn)
+    {
+        const float Side = 24;
+        var area = new RectangleF(right - Side - 1, top, Side, Side);
+        bool over = Hover == "pin";
+        Spots.Add(new(new(right - 36, top, 36, 34), () => PinWanted?.Invoke(), Id: "pin"));
+        if (drawn && !over && !IsPinned) return;
+        if (IsPinned)
+        {
+            // As in the game it is a cross then.
+            using (var dark = new SolidBrush(Rgb(0x1c1608))) g.FillRectangle(dark, right - 20, top, 20, 20);
+            using var cross = new Pen(over ? Color.White : Rgb(0xe8cf4a), 2.6f);
+            float x = right - 9, y = top + 10, half = 6;
+            g.DrawLine(cross, x - half, y - half, x + half, y + half);
+            g.DrawLine(cross, x - half, y + half, x + half, y - half);
+            return;
+        }
+        if (over)
+        {
+            using (var fill = new LinearGradientBrush(area, Rgb(0x4a3818), Rgb(0x221809), 90)) g.FillRectangle(fill, area);
+            using var border = new Pen(Line);
+            g.DrawRectangle(border, area);
+        }
+        var before = g.Save();
+        g.TranslateTransform(area.X + Side / 2, area.Y + Side / 2);
+        g.RotateTransform(45);
+        using (var ink = new SolidBrush(over ? Gold : Rgb(0xb0935a)))
+        {
+            g.FillRectangle(ink, -4.5f, -9, 9, 3);
+            g.FillRectangle(ink, -2.5f, -6, 5, 5);
+            g.FillRectangle(ink, -6, -1, 12, 2.5f);
+            g.FillPolygon(ink, new PointF[] { new(-1.2f, 1.5f), new(1.2f, 1.5f), new(0, 9) });
+        }
+        g.Restore(before);
     }
 
     protected static void Prepare(Graphics g, float scale)

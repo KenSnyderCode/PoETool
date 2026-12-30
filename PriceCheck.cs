@@ -16,13 +16,77 @@ class PriceCheck(string home, string fontPath, Settings settings, TradeBrowser b
     private Economy? economy;
     private PricePanel? panel;
 
+    /// The ones that stay, to compare items.
+    private readonly List<PricePanel> pinned = [];
+
     public bool IsOpen => panel is not null;
+
+    /// `game` is null when it is not in front. What is pinned goes with the game.
+    public void Follow(Rectangle? game)
+    {
+        if (panel is null && pinned.Count == 0) return;
+        bool ours = panel is not null && Native.IsInFront(panel.Handle) || pinned.Any(p => Native.IsInFront(p.Handle));
+        if (panel is { IsWaiting: true } && !ours) panel.Close();
+        // While the keyboard goes from one window to another, nothing or something else is in front for a moment.
+        if (game is not null || ours) lastFront = Environment.TickCount64;
+        bool front = Environment.TickCount64 - lastFront < 400;
+        foreach (var p in pinned) p.Appear(front);
+    }
+
+    private int unseen;
+    private long lastFront;
+    private Keywords? keywords;
+
+    /// Until it is given back, pictures of the screen are without the price checks; the player sees them all the time. Windows
+    /// takes a frame or two for that.
+    public IDisposable StayOutOfPictures()
+    {
+        unseen++;
+        Hide();
+        return new End(() => { unseen--; Hide(); });
+    }
+
+    public bool AnyPinned => pinned.Count > 0;
+
+    private void Hide()
+    {
+        foreach (var p in pinned.Append(panel).OfType<PricePanel>()) p.StayOutOfPictures(unseen > 0);
+    }
+
+    private class End(Action what) : IDisposable
+    {
+        private bool done;
+        public void Dispose() { if (!done) what(); done = true; }
+    }
+
+    /// Now that the mouse is on our window the game's tooltip goes, and the panel can lose what was behind it.
+    private async Task Uncover(PricePanel made, PriceView view, Point game)
+    {
+        using var away = StayOutOfPictures();
+        bool gone = false;
+        for (int i = 0; i < 12; i++)
+        {
+            await Task.Delay(60);
+            if (made.IsDisposed || view.Covered is not { } area) return;
+            using var now = new Bitmap(area.Width, area.Height, PixelFormat.Format32bppPArgb);
+            using (var g = Graphics.FromImage(now)) g.CopyFromScreen(game.X + area.X, game.Y + area.Y, 0, 0, area.Size);
+            // Once more after it has gone, as it may fade.
+            if (gone) { view.Uncover(now); return; }
+            gone = !view.IsTooltipIn(now);
+        }
+    }
 
     /// Null when it worked, otherwise what to tell the player.
     public async Task<string?> Open(Keys key)
     {
         if (panel is not null) { panel.Close(); return null; }
         if (Native.GameArea() is not { } game) return null;
+        using var away = StayOutOfPictures();
+        return await Open(key, game);
+    }
+
+    private async Task<string?> Open(Keys key, Rectangle game)
+    {
         var window = Native.FrontWindow;
         using var screen = new Bitmap(game.Width, game.Height, PixelFormat.Format32bppPArgb);
         var mouse = new Point(Cursor.Position.X - game.X, Cursor.Position.Y - game.Y);
@@ -52,8 +116,15 @@ class PriceCheck(string home, string fontPath, Settings settings, TradeBrowser b
             economy ??= new Economy(data!);
             PanelView view = goods is not null ? new GoodsView(goods, data!, screen.Size, mouse, economy, logos, prices, fontPath)
                 : new PriceView(item!, data!, screen, spot, mouse, site, logos, prices, fontPath) { Travels = settings.TravelByClick };
-            panel = new PricePanel(view, game, window, key);
-            panel.FormClosed += (_, _) => panel = null;
+            var made = panel = new PricePanel(view, game, window, key);
+            if (view is PriceView { } words)
+            {
+                keywords ??= Keywords.Load(Path.Combine(home, "data", "keywords.json"));
+                words.Explain(keywords);
+                made.Explain(fontPath, keywords);
+            }
+            made.FormClosed += (_, _) => { pinned.Remove(made); if (panel == made) panel = null; };
+            made.Pinned += () => { pinned.Add(made); if (panel == made) panel = null; };
             panel.TravelWanted += async (page, offer) =>
             {
                 try { if (await browser.Travel(page, offer) is { } trouble) say(trouble); }
@@ -65,6 +136,10 @@ class PriceCheck(string home, string fontPath, Settings settings, TradeBrowser b
                 catch (Exception e) { say(e.Message); }
             };
             panel.Open();
+            // Above what catches the clicks beside the new one, and under the new one.
+            foreach (var p in pinned) p.Raise();
+            panel.Raise();
+            if (view is PriceView covered) _ = Uncover(made, covered, game.Location);
             // The price of a stack is no search on the trade site, so it comes by itself.
             if (goods is not null) _ = view.Search();
             // Nor is what a unique or a tablet usually goes for.
@@ -77,6 +152,7 @@ class PriceCheck(string home, string fontPath, Settings settings, TradeBrowser b
     public void Dispose()
     {
         panel?.Close();
+        foreach (var p in pinned.ToList()) p.Close();
         site?.Dispose();
     }
 

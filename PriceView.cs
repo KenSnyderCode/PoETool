@@ -28,7 +28,7 @@ partial class PriceView : PanelView
     private readonly Rates rates;
     private readonly Point mouse;
     private readonly TooltipSpot? spot;
-    private readonly Bitmap? tooltip;
+    private Bitmap? tooltip;
     private readonly TradeSite site;
     private readonly string league;
     private readonly Prices prices;
@@ -77,6 +77,50 @@ partial class PriceView : PanelView
         PanelWidth = width;
         if (item is { IsUnique: true, Unidentified: true }) FindChoices(prices);
         Place();
+    }
+
+    /// The underlined words on the tooltip, in its own pixels.
+    private List<(RectangleF Area, string Id)> keywords = [];
+
+    public void Explain(Keywords known)
+    {
+        if (tooltip is null) return;
+        using var none = new Bitmap(1, 1);
+        using var g = Graphics.FromImage(none);
+        Prepare(g, 1);
+        keywords = known.Find(tooltip, spot!, item, text => Width(g, text, 24));
+    }
+
+    /// For tests.
+    public IEnumerable<string> Explained => keywords.Select(k => $"{k.Area} {k.Id}");
+
+    public RectangleF AreaOf(string id) => keywords.First(k => k.Id == id).Area is var a ? new(a.X + Corner.X + (int)(tooltipLeft * Scale), a.Y + Corner.Y, a.Width, a.Height) : default;
+
+    public override (string Id, RectangleF Area)? KeywordAt(Point inGame)
+    {
+        float left = Corner.X + (int)(tooltipLeft * Scale);
+        foreach (var (area, id) in keywords)
+            if (new RectangleF(area.X + left, area.Y + Corner.Y, area.Width, area.Height) is var there && there.Contains(inGame)) return (id, there);
+        return null;
+    }
+
+    /// Where the tooltip was in the game, for `Uncover`; null when that is not needed.
+    public Rectangle? Covered => spot is not null && !uncovered ? spot.Area : null;
+    private bool uncovered;
+
+    public bool IsTooltipIn(Bitmap now) => TooltipCleaner.IsStillThere(tooltip!, now, spot!.Head);
+
+    /// `now` is that part of the game without us. When the game's own tooltip is gone there, what shone through it goes from
+    /// our picture of it, so that the panel is see-through wherever it is dragged. False when it is still there.
+    public bool Uncover(Bitmap now)
+    {
+        if (tooltip is not { } old || uncovered) return true;
+        if (TooltipCleaner.IsStillThere(old, now, spot!.Head)) return false;
+        tooltip = TooltipCleaner.Clean(old, now, spot.Head);
+        old.Dispose();
+        uncovered = true;
+        Change();
+        return true;
     }
 
     // ---- What a unique or a tablet usually goes for.
@@ -305,9 +349,9 @@ partial class PriceView : PanelView
             Compose(g, time, rows);
         }
         var start = spot is not null ? new PointF(spot.Area.X - tooltipLeft * Scale, spot.Area.Y) : new(mouse.X - picture.Width / 2f, Game.Height * 0.25f);
-        corner = new((int)Math.Clamp(start.X, 0, Math.Max(0, Game.Width - picture.Width)), (int)Math.Clamp(start.Y, 0, Math.Max(0, Game.Height - picture.Height)));
+        corner = Placed(start, picture.Size);
         shownRows = rows;
-        return WithCard(picture, ref corner);
+        return Framed(WithCard(picture, ref corner), ref corner);
     }
 
     private float Compose(Graphics g, double time, int rows)
@@ -324,7 +368,7 @@ partial class PriceView : PanelView
         if (spot is not null)
         {
             float edge = tooltipLeft + spot.Area.Width / Scale;
-            Spots.Add(new(new(edge - 34, 0, 34, 34), () => Close()));
+            DrawPin(g, edge, 0, drawn: true);
             if (!IsChoosing) foreach (var (f, places) in placed)
             {
                 if (IsTogether(f)) { if (f == f.Together![0]) DrawTogether(g, f.Together, tooltipLeft, edge); }
@@ -333,6 +377,7 @@ partial class PriceView : PanelView
         }
         else
         {
+            DrawPin(g, width, 6, drawn: false);
             y += 14;
             foreach (var line in new[] { chosen is null ? item.Name : "", item.Base }.Where(t => t != "").Distinct()) { Centred(g, line, 27, item.IsUnique ? Unique : Gold, y + 15); y += 31; }
         }

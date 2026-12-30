@@ -7,7 +7,7 @@ static class Native
 {
     public const int WS_EX_LAYERED = 0x80000, WS_EX_TRANSPARENT = 0x20, WS_EX_TOOLWINDOW = 0x80, WS_EX_NOACTIVATE = 0x8000000, WS_EX_TOPMOST = 8;
     public const int SW_SHOWNOACTIVATE = 4;
-    public const uint SWP_NOSIZE = 1, SWP_NOMOVE = 2, SWP_NOACTIVATE = 0x10;
+    public const uint SWP_NOSIZE = 1, SWP_NOMOVE = 2, SWP_NOZORDER = 4, SWP_NOACTIVATE = 0x10;
     public static readonly nint HWND_TOPMOST = -1;
     private const ushort VK_SHIFT = 0x10, VK_CONTROL = 0x11, VK_MENU = 0x12, VK_LMENU = 0xA4, VK_RMENU = 0xA5, VK_C = 0x43, VK_A = 0x41, VK_F = 0x46, VK_V = 0x56, VK_BACK = 8, VK_RETURN = 13;
 
@@ -41,6 +41,18 @@ static class Native
     [DllImport("user32.dll")] private static extern int GetSystemMetrics(int what);
 
     public static bool AltHeld => IsDown(VK_MENU);
+
+    [DllImport("user32.dll")] private static extern uint GetMessagePos();
+
+    /// Where the mouse was on the screen when what is handled now happened.
+    public static Point MessageMouse
+    {
+        get
+        {
+            uint at = GetMessagePos();
+            return new((short)(at & 0xFFFF), (short)(at >> 16));
+        }
+    }
 
     /// The keys that change what others do, as Windows sees them now.
     public static string HeldKeys
@@ -101,27 +113,49 @@ static class Native
     }
 
     /// Goes to the game's search box, replaces what is in it by the clipboard or by nothing, and leaves it again.
+    /// While the player types in the chat all of this goes there, and Enter would send it. So `boxHas` waits until the box has
+    /// text, or none, and when that does not come it stops, and gives back false.
     /// Alt must be up at every step: a key that is held comes back by itself, and Alt+Enter takes the game out of fullscreen.
-    public static async Task PressSearch(bool paste)
+    public static async Task<bool> PressSearch(bool paste, bool hadText, Func<bool, Task<bool>> boxHas)
     {
         const int Between = 30; // The game misses keys that come too soon.
-        List<INPUT> Tap(params ushort[] keys) => [.. keys.SelectMany(k => new[] { Key(k), Key(k, up: true) })];
+        INPUT[] Tap(ushort key) => [Key(key), Key(key, up: true)];
         INPUT[] altUp = [Key(VK_LMENU, up: true), Key(VK_RMENU, up: true)];
         // On some keyboards the right Alt takes Ctrl with it, so Ctrl goes down after it.
-        List<INPUT> WithControl(ushort key) => [.. IsDown(VK_MENU) ? altUp : [], Key(VK_CONTROL), .. Tap(key)];
-        try
+        async Task WithControl(params ushort[] keys)
         {
-            if (IsDown(VK_SHIFT)) Send([Key(VK_SHIFT, up: true)]);
-            Send(WithControl(VK_F));
+            try
+            {
+                if (IsDown(VK_SHIFT)) Send([Key(VK_SHIFT, up: true)]);
+                foreach (var key in keys)
+                {
+                    Send([.. IsDown(VK_MENU) ? altUp : [], Key(VK_CONTROL), .. Tap(key)]);
+                    await Task.Delay(Between);
+                }
+            }
+            finally { Send([Key(VK_CONTROL, up: true)]); }
             await Task.Delay(Between);
-            Send(WithControl(VK_A));
-            await Task.Delay(Between);
-            if (paste) Send(WithControl(VK_V));
         }
-        finally { Send([Key(VK_CONTROL, up: true)]); }
-        await Task.Delay(Between);
+
+        await WithControl(VK_F, VK_A);
+        if (hadText || !paste)
+        {
+            Send([.. Tap(VK_BACK)]);
+            if (!await boxHas(false)) return false;
+        }
+        if (paste)
+        {
+            await WithControl(VK_V);
+            if (!await boxHas(true))
+            {
+                await WithControl(VK_A);
+                Send([.. Tap(VK_BACK)]);
+                return false;
+            }
+        }
         // In one go with Enter, so nothing can come between.
-        Send([.. altUp, .. paste ? Tap(VK_RETURN) : Tap(VK_BACK, VK_RETURN)]);
+        Send([.. altUp, .. Tap(VK_RETURN)]);
+        return true;
     }
 
     /// Tells every program that a key is up, also when the player still holds it.
@@ -143,6 +177,11 @@ static class Native
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(nint window);
     [DllImport("user32.dll")] private static extern bool AttachThreadInput(uint from, uint to, bool attach);
     [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
+
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(nint window);
+
+    [DllImport("user32.dll")] private static extern nint WindowFromPoint(Point point);
+    public static nint WindowAt(Point point) => WindowFromPoint(point);
 
     public static nint FrontWindow => GetForegroundWindow();
     public static bool IsInFront(nint window) => GetForegroundWindow() == window;
@@ -183,6 +222,11 @@ static class Native
         ClientToScreen(window, ref corner);
         return new Rectangle(corner, new Size(r.Right, r.Bottom));
     }
+
+    [DllImport("user32.dll")] private static extern bool SetWindowDisplayAffinity(nint window, uint how);
+
+    /// Leaves a window out of pictures of the screen, or no longer; the player sees it all the time. Takes a frame to work.
+    public static bool HideFromPictures(nint window, bool hide) => SetWindowDisplayAffinity(window, hide ? 0x11u : 0);
 
     [DllImport("user32.dll")] public static extern bool PrintWindow(nint window, nint target, int flags);
 

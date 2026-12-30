@@ -159,8 +159,9 @@ class GoodsView : PanelView
             Compose(g, time);
         }
         int below = mouse.Y + (int)(40 * Scale), y = below + picture.Height <= Game.Height ? below : mouse.Y - (int)(40 * Scale) - picture.Height;
-        corner = new(Math.Clamp(mouse.X - picture.Width / 2, 0, Math.Max(0, Game.Width - picture.Width)), Math.Clamp(y, 0, Math.Max(0, Game.Height - picture.Height)));
-        return picture;
+        corner = Placed(new(mouse.X - picture.Width / 2, y), picture.Size);
+        Origin = Point.Empty;
+        return Framed(picture, ref corner);
     }
 
     private float Compose(Graphics g, double time)
@@ -168,6 +169,7 @@ class GoodsView : PanelView
         Prepare(g, Scale);
         Spots.Clear();
         using (var edge = new SolidBrush(Rgb(0x6b5630))) g.FillRectangle(edge, 0, 0, Wide, 2);
+        DrawPin(g, Wide - 4, 8, drawn: false);
         float y = 12;
         if (ItemPictures.Get(icon) is { } picture) { DrawPicture(g, picture, Wide / 2, y + 34, 68, 68, 255); y += 72; }
         float size = 27;

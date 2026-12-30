@@ -10,6 +10,7 @@ installation beside the real one.
   ticked, that folder holds full game screenshots of the last 20 reads
 - Names for the price check after a patch: `python tools/build_trade.py`. Tests without the game or the trade site,
   see `PriceTest.cs`: `--trade`, `--spot`, `--panel`, `--live`, `--limits`, `--travel`, `--stash`, `--ritual`, `--runes`, `--hotkey`
+- Explanations of underlined words after a patch: `python tools/build_keywords.py`
 - Pictures for the prices at a ritual, after a new league: `python tools/build_pictures.py folder` (needs Pillow)
 - Refresh weights after a patch: `python tools/build_weights.py`, then `run.cmd`
 - Test on a picture: `PoETool.exe --image in.png out.png`

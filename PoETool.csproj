@@ -7,7 +7,7 @@
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ApplicationIcon>assets\PoETool.ico</ApplicationIcon>
-    <Version>0.1.10</Version>
+    <Version>0.1.11</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Product>PoETool</Product>
     <AssemblyTitle>PoETool</AssemblyTitle>
@@ -25,6 +25,6 @@
     </ItemGroup>
   </Target>
   <ItemGroup>
-    <Content Include="data\prices.json;data\weights.json;data\trade.json;data\pictures.bin;data\trade-LICENSE.txt;data\filters\*;assets\*.ttf;assets\*.txt" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="data\prices.json;data\weights.json;data\trade.json;data\keywords.json;data\pictures.bin;data\trade-LICENSE.txt;data\filters\*;assets\*.ttf;assets\*.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

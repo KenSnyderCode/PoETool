@@ -35,7 +35,7 @@ static class PriceTest
 
             // PoETool --panel item.item answers folder steps...: the price check over the picture of the same name, after each step.
             // Answers is a folder with search.json and fetch.json in place of the trade site. Steps: search, tab, open,
-            // click:x,y  wheel:x,y,n  point:x,y  type:150| (in the panel, at 1440 pixels).
+            // click:x,y  wheel:x,y,n  point:x,y  type:150| (in the panel, at 1440 pixels), drag:x,y (by so much).
             case ["--panel", var item, var answers, var results, .. var steps]:
                 // The view expects to run on the interface thread, one thing at a time.
                 Panel(Data(), item, answers, Directory.CreateDirectory(results).FullName, steps, font).GetAwaiter().GetResult();
@@ -45,6 +45,31 @@ static class PriceTest
             case ["--live", var item, var answers, var report]:
                 Application.EnableVisualStyles();
                 File.WriteAllLines(report, Live(Data(), item, answers, font));
+                return 0;
+
+            // PoETool --hide out.txt: whether a window like ours can be left out of pictures of the screen. 8 pixels in a corner, for a moment.
+            case ["--hide", var seen]:
+                using (var small = new StashWindow())
+                using (var red = new Bitmap(8, 8, PixelFormat.Format32bppPArgb))
+                {
+                    using (var g = Graphics.FromImage(red)) g.Clear(Color.FromArgb(255, 201, 7, 99));
+                    Native.SetLayeredPicture(small.Handle, red, Point.Empty);
+                    Native.ShowWindow(small.Handle, Native.SW_SHOWNOACTIVATE);
+                    var found = new List<string>();
+                    void Take(string when)
+                    {
+                        for (var c = Stopwatch.StartNew(); c.ElapsedMilliseconds < 60; Thread.Sleep(5)) Application.DoEvents();
+                        using var picture = new Bitmap(1, 1);
+                        using (var g = Graphics.FromImage(picture)) g.CopyFromScreen(4, 4, 0, 0, new Size(1, 1));
+                        found.Add($"{when}: {picture.GetPixel(0, 0)}");
+                    }
+                    Take("shown");
+                    found.Add("hide " + Native.HideFromPictures(small.Handle, true));
+                    Take("hidden from pictures");
+                    Native.HideFromPictures(small.Handle, false);
+                    Take("again");
+                    File.WriteAllLines(seen, found);
+                }
                 return 0;
 
             // PoETool --travel folder out.txt: the click to a hideout, and searches with the login, on pages of our own; nothing goes to the internet.
@@ -431,9 +456,21 @@ static class PriceTest
         }
         var item = TradeItem.Parse(text, data);
         var spot = Array.IndexOf(steps, "lost") >= 0 ? null : TooltipSpot.Find(screen, item, new(screen.Width / 2, screen.Height / 2));
+        // For "clean": another part of the picture shines through the tooltip, as the game does it.
+        using var behind = steps.Contains("clean") ? screen.Clone(new Rectangle(new((screen.Width - spot!.Area.Width) / 4, 0), spot.Area.Size), PixelFormat.Format32bppPArgb) : null;
+        if (behind is not null)
+            for (int y = spot!.Head; y < behind.Height; y++)
+                for (int x = 0; x < behind.Width; x++)
+                {
+                    var (own, through) = (screen.GetPixel(spot.Area.X + x, spot.Area.Y + y), behind.GetPixel(x, y));
+                    screen.SetPixel(spot.Area.X + x, spot.Area.Y + y, Color.FromArgb(Math.Min(255, own.R + through.R / 4), Math.Min(255, own.G + through.G / 4), Math.Min(255, own.B + through.B / 4)));
+                }
         using var site = new TradeSite(data, new Pretend(answers)) { Login = steps.Contains("login") ? new PretendLogin(null) : null };
         using var view = new PriceView(item, data, screen, spot, new(screen.Width / 2, screen.Height / 2), site, new CurrencyPictures(data.Currencies, Path.Combine(answers, "currency")), steps.Contains("live") ? Known with { League = FilterUpdater.NewestPrices().League } : Known, font);
         float scale = TooltipSpot.Scale(screen.Height);
+        var keywords = Keywords.Load(Path.Combine(AppContext.BaseDirectory, "data", "keywords.json"));
+        view.Explain(keywords);
+        File.WriteAllLines(Path.Combine(folder, "keywords.txt"), view.Explained);
         File.WriteAllLines(Path.Combine(folder, "bare.txt"), view.BareLines);
         view.OpenWanted += link => File.WriteAllText(Path.Combine(folder, "link.txt"), link);
         int number = 0;
@@ -449,7 +486,7 @@ static class PriceTest
         if (steps.Contains("live")) { await view.Follow(new Economy(data)); Save("live"); }
         foreach (var step in steps)
         {
-            var at = step.Contains(':') && !step.StartsWith("type:") ? step[(step.IndexOf(':') + 1)..].Split(',').Select(int.Parse).ToArray() : [];
+            var at = step.Contains(':') && !step.StartsWith("type:") && !step.StartsWith("word:") ? step[(step.IndexOf(':') + 1)..].Split(',').Select(int.Parse).ToArray() : [];
             Point Spot() => new((int)(at[0] * scale), (int)(at[1] * scale));
             switch (step.Split(':')[0])
             {
@@ -459,6 +496,21 @@ static class PriceTest
                 // A | is the Enter key.
                 case "type": foreach (var c in step[5..]) if (c == '|') view.FinishTyping(); else view.Type(c); break;
                 case "point": view.Move(Spot()); break;
+                // word:Bleeding: its explanation, over the word when it is on the item.
+                case "word":
+                    var word = view.Explained.FirstOrDefault(k => k.EndsWith(" " + step[5..]));
+                    using (var popup = new KeywordView(screen.Size, font, keywords, step[5..], word is null ? new(1200, 900, 60, 28) : view.AreaOf(step[5..])))
+                    using (var drawn = popup.Draw(0, out var there))
+                    using (var behindIt = view.Draw(0.3, out var under))
+                    using (var all = (Bitmap)screen.Clone())
+                    {
+                        using (var g = Graphics.FromImage(all)) { g.DrawImage(behindIt, new Rectangle(under, behindIt.Size)); g.DrawImage(drawn, new Rectangle(there, drawn.Size)); }
+                        all.Save(Path.Combine(folder, $"word-{step[5..]}.png"));
+                    }
+                    continue;
+                case "clean": view.Uncover(behind!); break;
+                case "pin": view.IsPinned = true; break;
+                case "drag": view.DragTo(view.Corner + new Size(Spot())); break;
                 case "wheel": view.Wheel(Spot(), at[2]); break;
                 default: continue;
             }
@@ -570,6 +622,31 @@ static class PriceTest
         var spot = TooltipSpot.Find(screen, item, new(screen.Width / 2, screen.Height / 2));
         using var site = new TradeSite(data, new Pretend(answers));
         var before = Native.FrontWindow;
+        // The explanations of underlined words, with a mouse of our own.
+        var known = Keywords.Load(Path.Combine(AppContext.BaseDirectory, "data", "keywords.json"));
+        using (var popups = new KeywordPopups(new(-9000, 0, screen.Width, screen.Height), font, known))
+        {
+            var word = new RectangleF(1200, 1000, 100, 28);
+            void Stay(Point mouse, bool on, int ms) { for (var c = Stopwatch.StartNew(); c.ElapsedMilliseconds < ms; Wait(20)) popups.Follow(mouse, on ? ("Bleeding", word) : null); }
+            Stay(new(1250, 1010), true, 100);
+            Check("a mouse that passes a word opens nothing", popups.Count == 0);
+            Stay(new(1250, 1010), true, 300);
+            Check("one that stays does", popups.Count == 1);
+            using var view = new KeywordView(screen.Size, font, known, "Bleeding", word);
+            using var drawn = view.Draw(0, out var corner);
+            var link = Enumerable.Range(0, drawn.Height / 4).SelectMany(y => Enumerable.Range(0, drawn.Width / 4).Select(x => new Point(x * 4, y * 4))).First(p => view.LinkAt(p) is not null);
+            var inside = new Point(corner.X + link.X, corner.Y + link.Y);
+            Stay(new(1250, corner.Y + drawn.Height - 3), false, 500);
+            Check("it stays with the mouse on it", popups.Count == 1);
+            Stay(inside, false, 400);
+            Check("a word in it opens the next", popups.Count == 2);
+            Stay(new(1250, corner.Y + drawn.Height - 3), false, 500);
+            Check("which goes when the mouse is back on the first", popups.Count == 1);
+            Stay(new(20, 1400), false, 100);
+            Check("beside them they stay for a moment", popups.Count == 1);
+            Stay(new(20, 1400), false, 400);
+            Check("and go", popups.Count == 0);
+        }
         foreach (var way in new[] { "Esc", "the hotkey", "a click beside it" })
         {
             bool closed = false;
@@ -583,6 +660,46 @@ static class PriceTest
             PostMessage(panel.Handle, KeyDown, (nint)Keys.Enter, 0);
             Wait(500);
             Check("Enter searches and it grows with the results", !closed && WindowHeight(panel.Handle) > small);
+            // The mouse stays where it is, so the panel has to as well; here an offer's card would go on its left.
+            var (left, name) = (WindowLeft(panel.Handle), (nint)((40 << 16) | (panel.PanelLeft + 300)));
+            PostMessage(panel.Handle, MouseDown, 1, name);
+            Wait(100);
+            PostMessage(panel.Handle, 0x200, 1, name);
+            Wait(100);
+            Check($"grabbing it does not move it ({left}, {WindowLeft(panel.Handle)}, panel {panel.PanelLeft} further)", !closed && WindowLeft(panel.Handle) == left && panel.PanelLeft > 0);
+            PostMessage(panel.Handle, 0x202, 0, name);
+            Wait(100);
+            if (way == "Esc")
+            {
+                // A second one, pinned, with this one open beside it.
+                var other = new PricePanel(new PriceView(item, data, screen, spot, new(screen.Width / 2, screen.Height / 2), site, new CurrencyPictures(data.Currencies, Path.Combine(answers, "currency")), Known, font),
+                    new Rectangle(-9000, 0, screen.Width, screen.Height), before, Keys.Control | Keys.D);
+                bool gone = false, told = false;
+                other.FormClosed += (_, _) => gone = true;
+                other.Pinned += () => told = true;
+                other.Open();
+                Wait(150);
+                nint pin = (18 << 16) | (spot!.Area.Width - 14), handle = other.Handle;
+                PostMessage(handle, MouseDown, 1, pin);
+                PostMessage(handle, 0x202, 0, pin);
+                Wait(200);
+                Check("a click on the pin keeps it", told && other.IsPinned && !gone);
+                PostMessage(handle, KeyDown, (nint)Keys.Escape, 0);
+                Wait(150);
+                Check("Esc leaves a pinned one", !gone);
+                bool there = Shown(handle);
+                other.Appear(false);
+                Wait(50);
+                bool hidden = !Shown(handle);
+                other.Appear(true);
+                Wait(50);
+                Check($"it goes and comes with the game (there {there}, away {hidden}, back {Shown(handle)})", there && hidden && Shown(handle) && !gone);
+                PostMessage(handle, MouseDown, 1, pin);
+                Wait(200);
+                Check("another click on the pin closes it", gone);
+                Check("the one that is not pinned stayed or closed by itself: " + (closed ? "closed" : "open"), true);
+                if (closed) continue;
+            }
             if (way == "a click beside it") PostMessage(Application.OpenForms.Cast<Form>().First(f => f != panel).Handle, MouseDown, 1, 0x00100010);
             else if (way == "Esc") PostMessage(panel.Handle, KeyDown, (nint)Keys.Escape, 0);
             else
@@ -607,6 +724,10 @@ static class PriceTest
 
     [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] private static extern int GetClassName(nint window, StringBuilder name, int size);
     private static int WindowHeight(nint window) => GetWindowRect(window, out var r) ? r.Bottom - r.Top : 0;
+    /// By its own style: on a desktop that is not on the screen, Windows calls nothing visible.
+    private static bool Shown(nint window) => (GetWindowLong(window, -16) & 0x10000000) != 0;
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern int GetWindowLong(nint window, int what);
+    private static int WindowLeft(nint window) => GetWindowRect(window, out var r) ? r.Left : 0;
     private struct Edges { public int Left, Top, Right, Bottom; }
     [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool GetWindowRect(nint window, out Edges rect);
     [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool PostMessage(nint window, int message, nint a, nint b);

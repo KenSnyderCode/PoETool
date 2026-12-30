@@ -249,7 +249,7 @@ class App : ApplicationContext
         priceKeys.Pressed += CheckPrice;
         hotkeys.Add((priceKeys, PriceLabel));
         prices = new PriceCheck(AppContext.BaseDirectory, font, settings, browser, Say);
-        stash = new StashHelper(settings, font, Say);
+        stash = new StashHelper(settings, font, Say, prices);
         var logos = new Lazy<CurrencyPictures>(() => new(TradeData.Load(Path.Combine(AppContext.BaseDirectory, "data", "trade.json")).Currencies, Path.Combine(Installation.Home, "currency")));
         ritual = new RitualHelper(AppContext.BaseDirectory, font, settings, logos);
         runes = new RuneHelper(font, settings, logos);
@@ -319,6 +319,7 @@ class App : ApplicationContext
         stash.Follow(game);
         ritual.Follow(game);
         runes.Follow(game);
+        prices.Follow(game);
         if (!Native.AltHeld || keepClear) game = null;
         if (game is null)
         {
@@ -415,10 +416,15 @@ class App : ApplicationContext
     {
         try
         {
-            await Task.Delay(TooltipDelay);
-            if (released.IsCancellationRequested) return;
             using var picture = new Bitmap(game.Width, game.Height, PixelFormat.Format32bppPArgb);
-            using (var g = Graphics.FromImage(picture)) g.CopyFromScreen(game.Location, Point.Empty, game.Size);
+            // There are tooltips in the price checks too.
+            using (prices.StayOutOfPictures())
+            {
+                await Task.Delay(TooltipDelay);
+                if (released.IsCancellationRequested) return;
+                using var g = Graphics.FromImage(picture);
+                g.CopyFromScreen(game.Location, Point.Empty, game.Size);
+            }
 
             // Labels come from other threads; BeginInvoke brings them to this one, in order.
             void Show(List<Label> labels) => overlay.BeginInvoke(() =>

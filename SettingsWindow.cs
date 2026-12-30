@@ -201,6 +201,7 @@ class SettingsWindow : DarkWindow
         if (pressed == Keys.Escape) Listen(null);
         else if (pressed == Keys.Delete) Choose(hotkey, Keys.None);
         else if (key is Keys.ControlKey or Keys.ShiftKey or Keys.Menu) { } // Waiting for the rest.
+        else if (Hotkey.IsForSearch(pressed)) Hint($"{Hotkey.Name(pressed)} is needed for the game's search box. Try something else.", Warning);
         else if (!Hotkey.IsUsable(pressed)) Hint($"{Hotkey.Name(pressed)} can't be used. Try Ctrl, Shift or Alt with another key, or an F key.", Warning);
         else if (pressed != hotkey.Keys && !Hotkey.IsFree(pressed)) Hint($"{Hotkey.Name(pressed)} is used by another program. Try something else.", Warning);
         else if (rows.Any(r => r.Hotkey != hotkey && r.Hotkey.Keys == pressed)) Hint($"{Hotkey.Name(pressed)} already does something else here.", Warning);

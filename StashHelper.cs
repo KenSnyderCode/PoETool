@@ -21,6 +21,7 @@ class StashHelper : IDisposable
     private readonly Settings settings;
     private readonly string font;
     private readonly Action<string> say;
+    private readonly PriceCheck prices;
     private readonly List<StashTerm> terms = StashSearch.Terms();
     private readonly Stopwatch clock = Stopwatch.StartNew();
     private readonly System.Windows.Forms.Timer soon = new() { Interval = 350 };
@@ -31,8 +32,9 @@ class StashHelper : IDisposable
     private StashPlace place;
     private bool open, maps, listWanted, visited, held, looking, sending, again, unsent, disposed;
 
-    public StashHelper(Settings settings, string font, Action<string> say)
+    public StashHelper(Settings settings, string font, Action<string> say, PriceCheck prices)
     {
+        this.prices = prices;
         (this.settings, this.font, this.say) = (settings, font, say);
         foreach (var term in terms) if (settings.StashNumbers.TryGetValue(term.Id, out int least)) term.Set(least);
         soon.Tick += (_, _) => { soon.Stop(); Send(); };
@@ -172,8 +174,18 @@ class StashHelper : IDisposable
                 if (!Native.IsInFront(gameWindow) || !open) return;
                 string held = Native.HeldKeys;
                 var before = Native.GameArea();
-                await GameSearch.Fill(StashSearch.Text(terms));
-                Note(held, before);
+                // A pinned price check can lie over the search box.
+                using var away = prices.StayOutOfPictures();
+                if (prices.AnyPinned) await Task.Delay(40);
+                bool arrived = await GameSearch.Fill(StashSearch.Text(terms), game);
+                Note(held, before, arrived);
+                if (!arrived)
+                {
+                    Tell("That didn't reach the search box. Is the chat open?");
+                    listWanted = true;
+                    list.Show(true);
+                    list.Draw();
+                }
                 unsent = false;
                 searchedAt = clock.ElapsedMilliseconds;
             }
@@ -184,12 +196,12 @@ class StashHelper : IDisposable
     }
 
     /// Whether the game's window stayed as it was, to find out what goes wrong on other computers; not what was searched.
-    private static async void Note(string held, Rectangle? before)
+    private static async void Note(string held, Rectangle? before, bool arrived)
     {
         await Task.Delay(700);
         var after = Native.GameArea();
         string result = after == before ? "window unchanged" : after is null ? $"the game left the front, {Native.FrontProgram} came" : $"window became {after}";
-        try { File.AppendAllText(Path.Combine(Installation.Home, "search-log.txt"), $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} PoETool {Updater.Current}, window {before}, held: {held}, {result}{Environment.NewLine}"); }
+        try { File.AppendAllText(Path.Combine(Installation.Home, "search-log.txt"), $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} PoETool {Updater.Current}, window {before}, held: {held}, {result}{(arrived ? "" : ", the text did not reach the search box")}{Environment.NewLine}"); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
@@ -321,15 +333,31 @@ class StashWindow : Form
 /// Fills in the game's search box with its own keys, as a player would: Ctrl+F, paste, Enter.
 static class GameSearch
 {
-    public static async Task Fill(string text)
+    /// How long the game gets to show what was typed, in milliseconds.
+    private const int Patience = 600;
+
+    /// False when it did not get there, as when the player is typing in the chat.
+    public static async Task<bool> Fill(string text, Rectangle game)
     {
-        if (text == "") { await Native.PressSearch(paste: false); return; }
+        // When something covers the box there is no telling, so then it goes on.
+        async Task<bool> BoxHas(bool wanted)
+        {
+            for (var clock = Stopwatch.StartNew(); ; await Task.Delay(25))
+            {
+                var spot = await Task.Run(() => StashSpot.Look(game));
+                if (!spot.Open || spot.HasText == wanted) return true;
+                if (clock.ElapsedMilliseconds > Patience) return false;
+            }
+        }
+        bool had = await Task.Run(() => StashSpot.Look(game).HasText);
+        if (text == "") return await Native.PressSearch(paste: false, had, BoxHas);
         var before = Kept();
         await Retry(() => Clipboard.SetText(text));
-        await Native.PressSearch(paste: true);
+        bool arrived = await Native.PressSearch(paste: true, had, BoxHas);
         // What was on the clipboard comes back once the game has read ours.
         await Task.Delay(120);
         if (before is not null) await Retry(() => Clipboard.SetDataObject(before, true));
+        return arrived;
     }
 
     /// Null when it was empty or something that can't be put back.

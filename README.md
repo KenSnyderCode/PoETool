@@ -27,6 +27,8 @@ A `*` means I had to borrow the weight from another item type.
 
 Pick the mods you care about, change the numbers if you want, hit Search. Currency and uniques show their poe.ninja price
 right away. You can also turn on one-click travel to the seller's hideout in the settings.
+Drag the panel by the item's name to move it. Click its pin to keep it open, so you can check another item and compare them.
+Hover an underlined word to see what it means.
 
 ### Ctrl+B: open it in Craft of Exile
 
@@ -65,7 +67,8 @@ If you want to build it or see how it works, read [DEVELOPMENT.md](DEVELOPMENT.m
 - [poe2db](https://poe2db.tw) and [Craft of Exile](https://www.craftofexile.com) for the mod weights
 - [poe.ninja](https://poe.ninja) for the prices
 - [Exiled Exchange 2](https://github.com/Kvan7/Exiled-Exchange-2) for the price check data
+- [RePoE](https://github.com/repoe-fork/repoe-fork) for the keyword explanations
 
-NeverSink's filters and the Exiled Exchange 2 data are MIT licensed; the licences are in `data`. The font is Mate SC (SIL Open Font License).
+NeverSink's filters and the Exiled Exchange 2 data are MIT licensed; the licences are in `data`. The fonts are Mate and Mate SC (SIL Open Font License).
 
 This product isn't affiliated with or endorsed by Grinding Gear Games in any way.

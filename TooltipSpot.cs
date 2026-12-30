@@ -7,6 +7,11 @@ namespace PoETool;
 /// A key is a StatLine, or the name of a property such as "Armour".
 record TooltipSpot(Rectangle Area, Dictionary<object, RectangleF> Lines)
 {
+    /// How high the frame with the name is, in pixels.
+    public int Head { get; init; }
+    /// How large the game is, compared to 1440 pixels.
+    public float Scaled { get; init; } = 1;
+
     /// Sizes in this file and in PricePanel are for a game 1440 pixels high.
     private const float Designed = 1440;
     /// The tooltip is this much wider than its longest modifier, for the labels at the sides.
@@ -140,8 +145,9 @@ record TooltipSpot(Rectangle Area, Dictionary<object, RectangleF> Lines)
         var names = reads.SelectMany(r => r).Where(r => r.MiddleY < anchor.MiddleY - 20 * scale && r.MiddleY > anchor.MiddleY - 105 * scale
             && (Likeness(r.Text, item.Name) >= Alike || Likeness(r.Text, item.Base) >= Alike || r.Text.Contains(item.Base, StringComparison.OrdinalIgnoreCase))).ToList();
         float firstLine = names.Select(r => r.MiddleY).DefaultIfEmpty(anchor.MiddleY - (item.Rarity is "Rare" or "Unique" && !item.Unidentified ? 80 : 49) * scale).Min();
-        // Only the second of the two could be read.
-        if (item.Rarity is "Rare" or "Unique" && !item.Unidentified && anchor.MiddleY - firstLine < 62 * scale) firstLine = anchor.MiddleY - 80 * scale;
+        // Only the second of the two could be read. A waystone has no item level, so there the first is closer than on others.
+        if (names.Where(r => Likeness(r.Text, item.Name) >= 0.8).Select(r => (float?)r.MiddleY).Min() is { } named) firstLine = named;
+        else if (item.Rarity is "Rare" or "Unique" && !item.Unidentified && anchor.MiddleY - firstLine < 62 * scale) firstLine = anchor.MiddleY - 80 * scale;
         var frame = Frame(picture, centre, firstLine, scale);
         // The longest line sets the width. When it can't be read, the frame knows, or how long it is next to the others.
         var longest = wanted.Where(w => w.Key is StatLine).SelectMany(w => w.Text.Split('\n')).MaxBy(t => t.Length);
@@ -215,7 +221,7 @@ record TooltipSpot(Rectangle Area, Dictionary<object, RectangleF> Lines)
         var found = Rectangle.Round(RectangleF.FromLTRB(left, top, right, last + Under * scale));
         found.Intersect(new Rectangle(Point.Empty, picture.Size));
         log?.Invoke($"area {found}");
-        return new(found, lines);
+        return new(found, lines) { Head = (int)((item.Rarity is "Rare" or "Unique" && !item.Unidentified ? 76 : 45) * scale), Scaled = scale };
     }
 
     private static bool Has((float Y, RectangleF Box, Dictionary<int, List<Word>> Texts) row, string text) => Texts([row], 0, 1).Any(t => Reads(t, text));
