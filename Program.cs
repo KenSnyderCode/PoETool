@@ -107,7 +107,7 @@ static class Program
                 filters.Update().GetAwaiter().GetResult();
             }
             Application.EnableVisualStyles();
-            var hotkeys = new List<(Hotkey, string)> { (Hotkey.ForCraft(settings), App.CraftLabel), (Hotkey.ForPrices(settings), App.PriceLabel) };
+            var hotkeys = new List<(Hotkey, string)> { (Hotkey.ForCraft(settings), App.CraftLabel), (Hotkey.ForPrices(settings), App.PriceLabel), (Hotkey.ForMarket(settings), App.MarketLabel) };
             var updater = new Updater();
             try { updater.Check().GetAwaiter().GetResult(); } catch (HttpRequestException) { }
             using var window = new SettingsWindow(hotkeys, settings, filters, updater, new TradeBrowser(), font) { Hidden = true };
@@ -195,18 +195,19 @@ class App : ApplicationContext
     private const int TooltipDelay = 90;
     /// How many reads the debug folder holds.
     private const int KeptReads = 20;
-    public const string CraftLabel = "Open item in Craft of Exile", PriceLabel = "Price check an item";
+    public const string CraftLabel = "Open item in Craft of Exile", PriceLabel = "Price check an item", MarketLabel = "Currency prices";
 
     private readonly TooltipReader reader;
     private readonly OverlayWindow overlay;
     private readonly NotifyIcon tray;
     private readonly Settings settings = Settings.Load();
-    private readonly Hotkey hotkey, priceKeys;
+    private readonly Hotkey hotkey, priceKeys, marketKeys;
     private readonly PriceCheck prices;
     private readonly TradeBrowser browser = new();
     private readonly StashHelper stash;
     private readonly RitualHelper ritual;
     private readonly RuneHelper runes;
+    private readonly ExchangeHelper exchange;
     /// Every hotkey and what it does, for the settings window.
     private readonly List<(Hotkey Hotkey, string What)> hotkeys = [];
     private readonly Updater updater = new();
@@ -250,6 +251,10 @@ class App : ApplicationContext
         hotkeys.Add((priceKeys, PriceLabel));
         prices = new PriceCheck(AppContext.BaseDirectory, font, settings, browser, Say);
         stash = new StashHelper(settings, font, Say, prices);
+        marketKeys = Hotkey.ForMarket(settings);
+        marketKeys.Pressed += OpenMarket;
+        hotkeys.Add((marketKeys, MarketLabel));
+        exchange = new ExchangeHelper(font, settings, () => marketKeys.Keys == Keys.None ? "" : Hotkey.Name(marketKeys.Keys), OpenMarket);
         var logos = new Lazy<CurrencyPictures>(() => new(TradeData.Load(Path.Combine(AppContext.BaseDirectory, "data", "trade.json")).Currencies, Path.Combine(Installation.Home, "currency")));
         ritual = new RitualHelper(AppContext.BaseDirectory, font, settings, logos);
         runes = new RuneHelper(font, settings, logos);
@@ -319,6 +324,7 @@ class App : ApplicationContext
         stash.Follow(game);
         ritual.Follow(game);
         runes.Follow(game);
+        exchange.Follow(game);
         prices.Follow(game);
         if (!Native.AltHeld || keepClear) game = null;
         if (game is null)
@@ -395,6 +401,20 @@ class App : ApplicationContext
         finally { copying = false; }
     }
 
+    private async void OpenMarket()
+    {
+        if (copying) return;
+        copying = keepClear = true;
+        try
+        {
+            // The hotkey has Alt in it, and the numbers on an item would stay under the list.
+            if (press is not null) Tick();
+            await prices.OpenMarket(marketKeys.Keys);
+        }
+        catch (Exception e) { Say(e.Message); }
+        finally { copying = keepClear = false; }
+    }
+
     private async void CheckPrice()
     {
         if (copying) return;
@@ -463,6 +483,7 @@ class App : ApplicationContext
         stash.Dispose();
         ritual.Dispose();
         runes.Dispose();
+        exchange.Dispose();
         browser.Dispose();
         tray.Visible = false;
         base.ExitThreadCore();

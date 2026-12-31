@@ -691,7 +691,7 @@ partial class PriceView : PanelView
 
         // The summary: only the cheapest offers were looked at, so it does not claim to know the rest.
         var words = new List<object> { ("Cheapest ", Pale, 20f), (offers[0].Price, Gold, 25f) };
-        if (result.Total < FewListed) words.Add(($" · few listed, so a rough guide · {result.Total} listed", Pale, 20f));
+        if (result.Total < FewListed) words.Add(($" · {result.Total} listed", Pale, 20f));
         else
         {
             var last = offers[Math.Min(9, offers.Count - 1)];

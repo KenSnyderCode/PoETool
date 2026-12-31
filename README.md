@@ -30,6 +30,11 @@ right away. You can also turn on one-click travel to the seller's hideout in the
 Drag the panel by the item's name to move it. Click its pin to keep it open, so you can check another item and compare them.
 Hover an underlined word to see what it means.
 
+### Alt+M: currency prices
+
+What every currency is worth and how it moved over the last 7 days. There's also a button for it next to the currency exchange.
+Use the search box to add or remove things. Pin it to keep it open while you play.
+
 ### Ctrl+B: open it in Craft of Exile
 
 Sends the item under your mouse to the Craft of Exile emulator in your browser.

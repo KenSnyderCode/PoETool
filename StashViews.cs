@@ -110,17 +110,6 @@ abstract class StashPanel(List<StashTerm> terms, Size game, string font) : Panel
         };
         g.FillRectangle(brush, area);
     }
-
-    protected static void DrawDiamond(Graphics g, float x, float y, float size, bool on)
-    {
-        PointF[] Shape(float r) => [new(x, y - r), new(x + r, y), new(x, y + r), new(x - r, y)];
-        using var dark = new SolidBrush(Rgb(0x120e08));
-        using var gold = new SolidBrush(Gold);
-        using var edge = new Pen(on ? LineBright : Rgb(0x75603a), 1.5f);
-        g.FillPolygon(dark, Shape(size + 1));
-        g.DrawPolygon(edge, Shape(size));
-        if (on) g.FillPolygon(gold, Shape(size / 2));
-    }
 }
 
 /// The buttons in the empty strip under the tab for waystones. Like the game's own panels: black, between two gold

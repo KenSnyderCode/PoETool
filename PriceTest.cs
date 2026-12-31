@@ -41,6 +41,11 @@ static class PriceTest
                 Panel(Data(), item, answers, Directory.CreateDirectory(results).FullName, steps, font).GetAwaiter().GetResult();
                 return 0;
 
+            // PoETool --market answer.json shots folder: the currency prices and their button, on pictures of the game.
+            case ["--market", var saved, var shots, var into]:
+                File.WriteAllLines(Path.Combine(Directory.CreateDirectory(into).FullName, "market.txt"), MarketTest(Data(), saved, shots, into, font).GetAwaiter().GetResult());
+                return 0;
+
             // PoETool --live item.item answers out.txt: the real window, off the screen; takes the keyboard for a second.
             case ["--live", var item, var answers, var report]:
                 Application.EnableVisualStyles();
@@ -464,6 +469,100 @@ static class PriceTest
         using var g = Graphics.FromImage(picture);
         g.DrawImage(file, new Rectangle(0, 0, file.Width, file.Height));
         return picture;
+    }
+
+    /// The list of currency prices and the button beside the exchange, on pictures of the game. "x,y.bmp" is a part of a 2560x1440
+    /// screen with the exchange open, "no-….png" a whole one without it. `saved` is an answer of poe.ninja, or "live" for a real one.
+    private static async Task<List<string>> MarketTest(TradeData data, string saved, string shots, string folder, string font)
+    {
+        var log = new List<string>();
+        void Check(string what, bool right) => log.Add((right ? "ok    " : "WRONG ") + what);
+        Bitmap? first = null;
+        foreach (var path in Directory.GetFiles(shots))
+        {
+            var name = Path.GetFileNameWithoutExtension(path);
+            using var part = Load(path);
+            if (name.StartsWith("no-"))
+            {
+                double none = ExchangeSpot.Score(part.Size, r => part.Clone(r, PixelFormat.Format32bppPArgb));
+                Check($"{name}: not there, {none:0.00}", none < 0.5);
+                continue;
+            }
+            var at = name.Split(',').Select(int.Parse).ToArray();
+            var whole = new Bitmap(2560, 1440, PixelFormat.Format32bppPArgb);
+            using (var g = Graphics.FromImage(whole)) { g.Clear(Color.FromArgb(20, 18, 16)); g.DrawImage(part, new Rectangle(at[0], at[1], part.Width, part.Height)); }
+            foreach (int high in new[] { 1440, 1080, 900, 2160 })
+            {
+                using var other = new Bitmap(high * 16 / 9, high, PixelFormat.Format32bppPArgb);
+                using (var g = Graphics.FromImage(other)) { g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic; g.DrawImage(whole, new Rectangle(0, 0, other.Width, high)); }
+                double score = ExchangeSpot.Score(other.Size, r => other.Clone(r, PixelFormat.Format32bppPArgb));
+                Check($"{name} at {high}: there, {score:0.00}", score > 0.88);
+            }
+            if (first is null) first = whole; else whole.Dispose();
+        }
+
+        bool live = saved == "live";
+        var answer = live ? "" : File.ReadAllText(saved);
+        int asked = 0;
+        var economy = new Economy(data);
+        if (live) asked = 1;
+        else economy.Get = address => { asked++; return address.EndsWith("type=Currency") ? Task.FromResult(answer) : throw new HttpRequestException(); };
+        var settings = new Settings();
+        var logos = new CurrencyPictures(data.Currencies, Path.Combine(Installation.Home, "currency"));
+        var market = new Market(data, economy, live ? FilterUpdater.NewestPrices() : Known);
+        using var view = new MarketView(market, settings, first!.Size, new(StashSpot.ShopMiddle(first.Size) + ExchangeSpot.Side + 14, ExchangeSpot.WindowTop), logos, font);
+        using var button = new ExchangeButton(first.Size, font, () => Hotkey.Name(Hotkey.MarketDefault));
+        int number = 0;
+        void Save(string name)
+        {
+            using var all = (Bitmap)first.Clone();
+            using (var g = Graphics.FromImage(all))
+                foreach (var v in new PanelView[] { view, button })
+                {
+                    using var picture = v.Draw(0.3, out var corner);
+                    g.DrawImage(picture, new Rectangle(corner, picture.Size));
+                }
+            all.Save(Path.Combine(folder, $"{number++:00}-{name}.png"));
+        }
+        Save("before");
+        await view.Search();
+        await view.Pictures;
+        Save("list");
+        await view.Search();
+        Check($"asked once while the prices are new ({asked})", asked == 1);
+        Check("every usual one is known", Market.Usual.All(n => market.Names.Contains(n) && market.Icon(n) is not null && market.Price(n) is > 0));
+        foreach (var unit in new[] { "exalted", "chaos", "divine" })
+            log.Add("      in " + unit + ": " + string.Join(", ", Market.Usual.Select(n => market.Week(n, unit) is { } w ? $"{n} {(w[^1] - 1) * 100:0}%" : n + " ?")));
+        Check("alchemy up in exalted, down in chaos", market.Week("Orb of Alchemy", "exalted")?[^1] > 1 && market.Week("Orb of Alchemy", "chaos")?[^1] < 1);
+        double Last(string name, string unit) => market.Week(name, unit)![^1];
+        Check("the units agree with each other", Math.Abs(Last("Vaal Orb", "chaos") * Last("Chaos Orb", "exalted") / Last("Vaal Orb", "exalted") - 1) < 1e-6 && Math.Abs(Last("Exalted Orb", "chaos") * Last("Chaos Orb", "exalted") - 1) < 1e-6);
+
+        view.Move(new(300, 200));
+        button.Draw(0, out _).Dispose();
+        button.Move(new(30, 30));
+        Save("hover");
+        bool pressed = false;
+        button.Pressed += () => pressed = true;
+        button.Click(new(button.Inset.X + 150, 80));
+        Check("the button works with its name showing", pressed);
+
+        view.Click(new(300, 64));
+        Check("the box takes letters", view.IsTyping);
+        foreach (var c in "omen") view.Type(c);
+        view.LoadPictures();
+        await view.Pictures;
+        Save("search");
+        Check("omens are found", market.Find("omen").Count > 10);
+        view.FinishTyping(false);
+        Check("Esc empties it", !view.IsTyping);
+        settings.MarketOrder = MarketOrder.Falling;
+        Save("falling");
+        settings.MarketOrder = MarketOrder.Price;
+        view.IsPinned = true;
+        Save("pinned");
+        log.Add($"      longest name: {market.Names.MaxBy(n => n.Length)}, {market.Names.Count()} in all");
+        first.Dispose();
+        return log;
     }
 
     private static async Task Panel(TradeData data, string itemPath, string answers, string folder, string[] steps, string font)

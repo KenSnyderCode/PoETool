@@ -5,7 +5,7 @@ namespace PoETool;
 /// A key combination that works while the game is in front, and is left alone everywhere else.
 class Hotkey : NativeWindow, IDisposable
 {
-    public const Keys CraftDefault = Keys.Control | Keys.B, PriceDefault = Keys.Control | Keys.D;
+    public const Keys CraftDefault = Keys.Control | Keys.B, PriceDefault = Keys.Control | Keys.D, MarketDefault = Keys.Alt | Keys.M;
     private const int WM_HOTKEY = 0x312, NoRepeat = 0x4000;
 
     private readonly Action<string> save;
@@ -32,8 +32,8 @@ class Hotkey : NativeWindow, IDisposable
         UnregisterHotKey(Handle, 2);
         if (!on || Keys == Keys.None) return true;
         // Also with Alt down, because that is when the player is looking at an item's numbers.
-        RegisterHotKey(Handle, 2, Modifiers(Keys | Keys.Alt), (int)(Keys & Keys.KeyCode));
-        return Keys.HasFlag(Keys.Alt) || RegisterHotKey(Handle, 1, Modifiers(Keys), (int)(Keys & Keys.KeyCode));
+        bool withAlt = RegisterHotKey(Handle, 2, Modifiers(Keys | Keys.Alt), (int)(Keys & Keys.KeyCode));
+        return Keys.HasFlag(Keys.Alt) ? withAlt : RegisterHotKey(Handle, 1, Modifiers(Keys), (int)(Keys & Keys.KeyCode));
     }
 
     public void Change(Keys keys)
@@ -45,6 +45,12 @@ class Hotkey : NativeWindow, IDisposable
 
     public static Hotkey ForCraft(Settings settings) => new(settings.CraftHotkey, CraftDefault, name => { settings.CraftHotkey = name; settings.Save(); });
     public static Hotkey ForPrices(Settings settings) => new(settings.PriceHotkey, PriceDefault, name => { settings.PriceHotkey = name; settings.Save(); });
+
+    public static Hotkey ForMarket(Settings settings) => new(settings.MarketHotkey, MarketDefault, name => { settings.MarketHotkey = name; settings.Save(); });
+
+    /// Whether these keys, pressed in one of our own windows, are the hotkey. Alt can be down as well, but one with Alt needs it:
+    /// M alone is a letter.
+    public static bool Is(Keys pressed, Keys hotkey) => pressed == hotkey || !hotkey.HasFlag(Keys.Alt) && (pressed & ~Keys.Alt) == hotkey;
 
     public static string Name(Keys keys) => new KeysConverter().ConvertToInvariantString(keys)!;
 

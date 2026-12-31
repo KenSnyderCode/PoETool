@@ -265,6 +265,17 @@ abstract class PanelView : IDisposable
         g.FillRectangle(brush, x, y, w, h);
     }
 
+    protected static void DrawDiamond(Graphics g, float x, float y, float size, bool on)
+    {
+        PointF[] Shape(float r) => [new(x, y - r), new(x + r, y), new(x, y + r), new(x - r, y)];
+        using var dark = new SolidBrush(Rgb(0x120e08));
+        using var gold = new SolidBrush(Gold);
+        using var edge = new Pen(on ? LineBright : Rgb(0x75603a), 1.5f);
+        g.FillPolygon(dark, Shape(size + 1));
+        g.DrawPolygon(edge, Shape(size));
+        if (on) g.FillPolygon(gold, Shape(size / 2));
+    }
+
     protected float DrawButton(Graphics g, float y, string text, Action? click = null)
     {
         float w = Width(g, text, 22) + 68, h = 36;

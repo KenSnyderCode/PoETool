@@ -11,6 +11,14 @@ class Settings
     public string CraftHotkey { get; set; } = Hotkey.Name(Hotkey.CraftDefault);
     /// The one for the price check.
     public string PriceHotkey { get; set; } = Hotkey.Name(Hotkey.PriceDefault);
+    /// The one for the prices of currencies.
+    public string MarketHotkey { get; set; } = Hotkey.Name(Hotkey.MarketDefault);
+    /// Whether the game's currency exchange has a button for them.
+    public bool MarketButton { get; set; } = true;
+    /// Which ones are on that list, null for the usual; what their changes are counted in, and how they are sorted.
+    public List<string>? MarketItems { get; set; }
+    public string MarketUnit { get; set; } = "exalted";
+    public MarketOrder MarketOrder { get; set; }
     /// Whether to keep full screenshots of the last reads, to find out why something was misread.
     public bool KeepReads { get; set; }
     /// Whether to keep the PoETool loot filters in the game's folder up to date.

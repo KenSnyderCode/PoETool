@@ -40,6 +40,10 @@ static class Native
     public static bool LeftHeld => IsDown((ushort)(GetSystemMetrics(23) != 0 ? 2 : 1)); // With the buttons swapped it is the other one.
     [DllImport("user32.dll")] private static extern int GetSystemMetrics(int what);
 
+    /// Whether a mouse button is down, or a key that opens or closes something in the game or walks away from it.
+    public static bool AnyHeld => WindowKeys.Any(IsDown);
+    private static readonly ushort[] WindowKeys = [1, 2, 0x0D, 0x1B, 0x20, .. Enumerable.Range('A', 26).Select(k => (ushort)k)];
+
     public static bool AltHeld => IsDown(VK_MENU);
 
     [DllImport("user32.dll")] private static extern uint GetMessagePos();

@@ -107,6 +107,9 @@ class PricePanel : Form
     {
         const int MouseActivate = 0x21, NoActivate = 3;
         if (m.Msg == MouseActivate && IsPinned) { m.Result = NoActivate; return; }
+        // Letting go of Alt would open the window's own menu, which it does not have.
+        const int SystemCommand = 0x112, KeyMenu = 0xF100;
+        if (m.Msg == SystemCommand && ((int)m.WParam & 0xFFF0) == KeyMenu) return;
         base.WndProc(ref m);
     }
 
@@ -216,7 +219,7 @@ class PricePanel : Form
 
     protected override bool ProcessCmdKey(ref Message m, Keys pressed)
     {
-        if (view.IsTyping && (pressed & ~Keys.Shift) != (key & ~Keys.Alt))
+        if (view.IsTyping && !Hotkey.Is(pressed & ~Keys.Shift, key))
         {
             if (pressed is Keys.Escape or Keys.Enter or Keys.Tab) view.FinishTyping(pressed != Keys.Escape);
             // The rest comes back as characters.
@@ -227,7 +230,7 @@ class PricePanel : Form
         if (IsPinned) return true;
         if (pressed == Keys.Escape) Close();
         // Not when it is still held from opening this.
-        else if ((pressed & ~Keys.Alt) == (key & ~Keys.Alt)) { if (!Hotkey.IsRepeat() || released) Close(); }
+        else if (Hotkey.Is(pressed, key)) { if (!Hotkey.IsRepeat() || released) Close(); }
         else if (pressed == Keys.Enter) _ = view.Search();
         return true;
     }

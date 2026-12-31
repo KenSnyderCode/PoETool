@@ -76,6 +76,48 @@ class PriceCheck(string home, string fontPath, Settings settings, TradeBrowser b
         }
     }
 
+    private PricePanel? market;
+
+    /// Opens the prices of currencies, or closes them when they are pinned. `key` is their hotkey.
+    public async Task OpenMarket(Keys key)
+    {
+        if (market is not null) { market.Close(); return; }
+        panel?.Close();
+        if (Native.GameArea() is not { } game) return;
+        var window = Native.FrontWindow;
+        var prices = FilterUpdater.NewestPrices();
+        var known = data ?? await Task.Run(() => TradeData.Load(Path.Combine(home, "data", "trade.json")));
+        data ??= known;
+        logos ??= new CurrencyPictures(known.Currencies, Path.Combine(Installation.Home, "currency"));
+        economy ??= new Economy(known);
+        // The player may have gone elsewhere in the meantime, or pressed again.
+        if (Native.FrontWindow != window || market is not null) return;
+        // Beside the game's currency exchange, whether that is open or not.
+        var view = new MarketView(new Market(known, economy, prices), settings, game.Size, new(StashSpot.ShopMiddle(game.Size) + ExchangeSpot.Side + 14, ExchangeSpot.WindowTop), logos, fontPath);
+        var made = market = Made(view, game, window, key);
+        made.FormClosed += (_, _) => { if (market == made) market = null; };
+        view.IsSeen = () => made.Visible;
+        Show(made);
+        _ = view.Search();
+    }
+
+    private PricePanel Made(PanelView view, Rectangle game, nint window, Keys key)
+    {
+        var made = panel = new PricePanel(view, game, window, key);
+        made.FormClosed += (_, _) => { pinned.Remove(made); if (panel == made) panel = null; };
+        made.Pinned += () => { pinned.Add(made); if (panel == made) panel = null; };
+        return made;
+    }
+
+    /// Over the ones that are pinned.
+    private void Show(PricePanel made)
+    {
+        made.Open();
+        // Above what catches the clicks beside the new one, and under the new one.
+        foreach (var p in pinned) p.Raise();
+        made.Raise();
+    }
+
     /// Null when it worked, otherwise what to tell the player.
     public async Task<string?> Open(Keys key)
     {
@@ -116,29 +158,24 @@ class PriceCheck(string home, string fontPath, Settings settings, TradeBrowser b
             economy ??= new Economy(data!);
             PanelView view = goods is not null ? new GoodsView(goods, data!, screen.Size, mouse, economy, logos, prices, fontPath)
                 : new PriceView(item!, data!, screen, spot, mouse, site, logos, prices, fontPath) { Travels = settings.TravelByClick };
-            var made = panel = new PricePanel(view, game, window, key);
+            var made = Made(view, game, window, key);
             if (view is PriceView { } words)
             {
                 keywords ??= Keywords.Load(Path.Combine(home, "data", "keywords.json"));
                 words.Explain(keywords);
                 made.Explain(fontPath, keywords);
             }
-            made.FormClosed += (_, _) => { pinned.Remove(made); if (panel == made) panel = null; };
-            made.Pinned += () => { pinned.Add(made); if (panel == made) panel = null; };
-            panel.TravelWanted += async (page, offer) =>
+            made.TravelWanted += async (page, offer) =>
             {
                 try { if (await browser.Travel(page, offer) is { } trouble) say(trouble); }
                 catch (Exception e) { say(e.Message); }
             };
-            panel.SignInWanted += async () =>
+            made.SignInWanted += async () =>
             {
                 try { if (await browser.SignIn() is { } trouble) say(trouble); }
                 catch (Exception e) { say(e.Message); }
             };
-            panel.Open();
-            // Above what catches the clicks beside the new one, and under the new one.
-            foreach (var p in pinned) p.Raise();
-            panel.Raise();
+            Show(made);
             if (view is PriceView covered) _ = Uncover(made, covered, game.Location);
             // The price of a stack is no search on the trade site, so it comes by itself.
             if (goods is not null) _ = view.Search();

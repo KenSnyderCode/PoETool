@@ -23,18 +23,20 @@ partial record Goods(string Name, int Count)
 }
 
 /// The price of one, a chaos and a divine, in exalted. Change is in percent over the last week, and Trades how many change hands.
-record GoodsPrice(double Exalted, double Chaos, double Divine, double? Change, double Trades, DateTime At)
+/// Days is what it was worth on each of those days, with 1 for the first, counted in Unit: the currency it is traded for most.
+record GoodsPrice(double Exalted, double Chaos, double Divine, double? Change, double Trades, DateTime At, double[]? Days = null, string? Unit = null)
 {
     /// Null when it hardly changed.
-    public string? Week => Change is { } change && Math.Abs(change) >= 1 ? $"{(change > 0 ? "up" : "down")} {Math.Abs(change):0}% this week" : null;
+    public string? Week => Change is { } change && Math.Abs(change) >= 1 ? $"{(change > 0 ? "up" : "down")} {Math.Abs(change):0}% this week{(Unit is null ? "" : $", in {Unit}")}" : null;
 }
 
 /// poe.ninja's prices of now: of what is traded by the stack from the game's own currency exchange, of uniques and
-/// tablets from what they are listed for. A list is fetched when the player checks something on it, and at most twice an hour.
+/// tablets from what they are listed for. A list is fetched when the player looks at something on it, and at most every ten
+/// minutes: for that long poe.ninja itself gives out the same one.
 class Economy(TradeData data)
 {
     private const string Address = "https://poe.ninja/poe2/api/economy/", Stacks = "exchange/current/overview", Items = "stash/current/item/overview";
-    private static readonly TimeSpan Fresh = TimeSpan.FromMinutes(30);
+    private static readonly TimeSpan Fresh = TimeSpan.FromMinutes(10);
     private static readonly HttpClient Client = Make();
     private readonly Dictionary<string, (DateTime At, Dictionary<string, GoodsPrice> Prices)> lists = [];
 
@@ -63,19 +65,28 @@ class Economy(TradeData data)
 
     private static string Key(string name, string kind) => name + ", " + kind;
 
-    private async Task<GoodsPrice?> Now(string name, string part, string kind, string league)
+    /// Everything of one kind that is traded by the stack. The last ones when poe.ninja can't be reached, or null.
+    public async Task<Dictionary<string, GoodsPrice>?> All(string kind, string league) =>
+        await List(Stacks, kind, league) ?? (lists.TryGetValue(league + kind, out var last) ? last.Prices : null);
+
+    /// For tests.
+    public Func<string, Task<string>> Get = Client.GetStringAsync;
+
+    private async Task<GoodsPrice?> Now(string name, string part, string kind, string league) => (await List(part, kind, league))?.GetValueOrDefault(name);
+
+    private async Task<Dictionary<string, GoodsPrice>?> List(string part, string kind, string league)
     {
         if (!lists.TryGetValue(league + kind, out var list) || DateTime.UtcNow - list.At > Fresh)
         {
             try
             {
-                using var json = JsonDocument.Parse(await Client.GetStringAsync($"{Address}{part}?league={Uri.EscapeDataString(league)}&type={kind}"));
+                using var json = JsonDocument.Parse(await Get($"{Address}{part}?league={Uri.EscapeDataString(league)}&type={kind}"));
                 list = (DateTime.UtcNow, Read(json.RootElement));
                 lists[league + kind] = list;
             }
             catch (Exception e) when (e is HttpRequestException or TaskCanceledException or JsonException or KeyNotFoundException or InvalidOperationException or FormatException) { return null; }
         }
-        return list.Prices.GetValueOrDefault(name);
+        return list.Prices;
     }
 
     private static Dictionary<string, GoodsPrice> Read(JsonElement root)
@@ -95,8 +106,14 @@ class Economy(TradeData data)
         var prices = new Dictionary<string, GoodsPrice>();
         foreach (var line in root.GetProperty("lines").EnumerateArray())
             if (Number(line, "primaryValue") is > 0 and var value && NameOf(line) is { } name)
-                prices[name] = new(value * rate, chaos > 0 ? rate / chaos : 0, rate, (line.TryGetProperty("sparkline", out var week) || line.TryGetProperty("sparkLine", out week)) && week.ValueKind == JsonValueKind.Object ? Number(week, "totalChange") : null,
-                    (Number(line, "volumePrimaryValue") ?? 0) / value, now);
+            {
+                bool known = (line.TryGetProperty("sparkline", out var week) || line.TryGetProperty("sparkLine", out week)) && week.ValueKind == JsonValueKind.Object;
+                // In percent since the day before the first.
+                double[]? days = known && week.TryGetProperty("data", out var points) && points.ValueKind == JsonValueKind.Array && points.GetArrayLength() > 1 && points.EnumerateArray().All(p => p.ValueKind == JsonValueKind.Number)
+                    ? [1, .. points.EnumerateArray().Select(p => 1 + p.GetDouble() / 100)] : null;
+                prices[name] = new(value * rate, chaos > 0 ? rate / chaos : 0, rate, known ? Number(week, "totalChange") : null, (Number(line, "volumePrimaryValue") ?? 0) / value, now, days,
+                    line.TryGetProperty("maxVolumeCurrency", out var unit) && unit.ValueKind == JsonValueKind.String ? unit.GetString() : null);
+            }
         return prices;
     }
 }
