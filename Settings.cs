@@ -27,6 +27,11 @@ class Settings
     public bool HideCheapUniques { get; set; }
     public int UniquesFrom { get; set; } = 10;
 
+    /// The player's own sounds for drops, by the look of the drop: see Sounds. And whether bases that can be a very valuable unique
+    /// look and sound like the best drops.
+    public Dictionary<string, string> Sounds { get; set; } = [];
+    public bool LoudJackpots { get; set; }
+
     /// Whether an offer has "Go to hideout", which takes a login in PoETool's own browser window.
     public bool TravelByClick { get; set; }
     /// Whether searches the trade site refuses without a login go through that window too.

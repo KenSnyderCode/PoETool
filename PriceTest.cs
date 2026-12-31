@@ -46,6 +46,12 @@ static class PriceTest
                 File.WriteAllLines(Path.Combine(Directory.CreateDirectory(into).FullName, "market.txt"), MarketTest(Data(), saved, shots, into, font).GetAwaiter().GetResult());
                 return 0;
 
+            // PoETool --sounds sound.wav folder: own sounds for drops, in filters written to that folder instead of the game's.
+            case ["--sounds", var wave, var place]:
+                Application.EnableVisualStyles();
+                File.WriteAllLines(Path.Combine(Directory.CreateDirectory(place).FullName, "sounds.txt"), SoundTest(wave, place, font));
+                return 0;
+
             // PoETool --live item.item answers out.txt: the real window, off the screen; takes the keyboard for a second.
             case ["--live", var item, var answers, var report]:
                 Application.EnableVisualStyles();
@@ -469,6 +475,82 @@ static class PriceTest
         using var g = Graphics.FromImage(picture);
         g.DrawImage(file, new Rectangle(0, 0, file.Width, file.Height));
         return picture;
+    }
+
+    private static List<string> SoundTest(string wave, string folder, string font)
+    {
+        var log = new List<string>();
+        void Check(string what, bool right) => log.Add((right ? "ok    " : "WRONG ") + what);
+        FilterUpdater.GameFolder = folder;
+        var settings = new Settings();
+        var filter = new FilterUpdater(settings);
+        string[] Filters() => [.. Enumerable.Range(0, FilterUpdater.Levels.Length).Select(l => FilterUpdater.Read(l)!)];
+        filter.TurnOn();
+        Check("filters without sounds: " + filter.Status, !filter.Failed);
+        var plain = Filters();
+        // On another thread, as the one with the windows waits here.
+        var own = Task.Run(() => Sounds.Add(wave)).GetAwaiter().GetResult();
+        Check($"{Path.GetFileName(wave)} became {own}, {new FileInfo(Sounds.PathOf(own)).Length} bytes", Sounds.IsFile(own));
+        Check("the same one again is not a second file", Task.Run(() => Sounds.Add(Sounds.PathOf(own))).GetAwaiter().GetResult() is var again && Sounds.IsFile(again));
+        var broken = Path.Combine(folder, "broken.wav");
+        File.WriteAllText(broken, "this is no sound");
+        try { Task.Run(() => Sounds.Add(broken)).GetAwaiter().GetResult(); Check("a broken file is refused", false); }
+        catch (InvalidDataException e) { Check("a broken file is refused: " + e.Message, true); }
+
+        filter.SetSound("currency b", own);
+        Check("filters with a sound: " + filter.Status, !filter.Failed);
+        Check("the sound is beside the filters", File.Exists(Path.Combine(folder, own)));
+        string mine = $"\tCustomAlertSound \"{own}\" 300";
+        static string[] Lines(string text) => text.Replace("\r", "").Split('\n');
+        // What stands in the place of the lines that changed, and the block each is in.
+        List<(string Block, string Was, string Now)> Changed(int level)
+        {
+            var (before, after) = (Lines(plain[level]), Lines(FilterUpdater.Read(level)!));
+            if (before.Length != after.Length) return [("", "", "")];
+            return [.. before.Zip(after).Select((l, i) => (l, i)).Where(l => l.l.First != l.l.Second).Select(l => (string.Join("\n", before[Array.FindLastIndex(before, l.i, b => b.StartsWith("Show"))..Math.Min(before.Length, l.i + 2)]), l.l.First, l.l.Second))];
+        }
+        for (int l = 0; l < plain.Length; l++)
+        {
+            var name = FilterUpdater.Levels[l].Name;
+            var changed = Changed(l);
+            Check($"{name}: {changed.Count} blocks sound new, all black on red with a yellow beam", changed.Count > 0 && changed.All(c => c.Was.StartsWith("\tPlayAlertSound ") && c.Now == mine && c.Block.Contains("\tSetBackgroundColor 245 105 90 255") && c.Block.EndsWith("\tPlayEffect Yellow")));
+            Check($"{name}: and no such look is left out", Lines(FilterUpdater.Read(l)!).Zip(Lines(FilterUpdater.Read(l)!).Skip(1)).Zip(Lines(FilterUpdater.Read(l)!).Skip(2)).All(x => !(x.First.First == "\tSetBackgroundColor 245 105 90 255" && x.Second == "\tPlayEffect Yellow" && x.First.Second != mine)));
+            var samples = LootFilter.Samples(plain[l]);
+            log.Add($"      {name}: {string.Join(", ", samples.Select(s => $"{s.Key} {s.Value.Items.Count}"))}; Chaos is {samples.First(s => s.Value.Items.Contains("Chaos Orb")).Key}, Greater Chaos {samples.First(s => s.Value.Items.Contains("Greater Chaos Orb")).Key}");
+        }
+        filter.LoudJackpots = true;
+        for (int l = 0; l < plain.Length; l++)
+        {
+            // Its block, without the head, the names and the rarity, is that of a Divine Orb.
+            var blocks = FilterUpdater.Read(l)!.Replace("\r", "").Split("\n\n").Where(b => b.StartsWith("Show")).ToList();
+            static string LookOf(string block) => string.Join("\n", block.Split('\n').Where(x => x.StartsWith("\tSet") || x.StartsWith("\tPlay") || x.StartsWith("\tMinimap") || x.StartsWith("\tCustom")));
+            var belt = blocks.First(b => b.Contains("\"Utility Belt\"") && b.Contains("\tRarity Unique") && !b.Contains("Corrupted") && !b.Contains("Quality") && !b.Contains("Sockets"));
+            var orb = blocks.First(b => b.Contains("\"Divine Orb\"") && !b.Contains("StackSize"));
+            Check($"{FilterUpdater.Levels[l].Name}: Utility Belt looks and sounds like a Divine Orb", LookOf(belt) == LookOf(orb) && LookOf(belt).Contains("SetBackgroundColor 255 255 255 255") && LookOf(belt).Contains("PlayAlertSound 6 300"));
+            Check($"{FilterUpdater.Levels[l].Name}: nothing else changed with that", Changed(l).Where(c => c.Now != mine).All(c => c.Block.Contains("$tier->multispecialhigh ")));
+        }
+        filter.SetSound(Sounds.Best, own);
+        Check("and with another sound for the best, like that", Enumerable.Range(0, plain.Length).All(l => Changed(l).Any(c => c.Now == mine && c.Block.Contains("\"Heavy Belt\"") && c.Block.Contains("Rarity Unique"))));
+
+        var updater = new Updater();
+        using (var window = new SettingsWindow([(Hotkey.ForCraft(settings), App.CraftLabel), (Hotkey.ForPrices(settings), App.PriceLabel), (Hotkey.ForMarket(settings), App.MarketLabel)], settings, filter, updater, new TradeBrowser(), font) { Hidden = true })
+        {
+            window.ShowSounds(true);
+            Program.Photograph(window, Path.Combine(folder, "panel.png"));
+        }
+
+        File.Delete(Path.Combine(folder, own));
+        filter.HideUniques(false, 10);
+        Check("a sound missing from the game's folder comes back", File.Exists(Path.Combine(folder, own)));
+        File.Delete(Path.Combine(folder, own));
+        File.Delete(Sounds.PathOf(own));
+        filter.HideUniques(false, 10);
+        Check("a sound that is gone is left out of the filters", !filter.Failed && Filters().All(f => !f.Contains("CustomAlertSound")));
+        filter.SetSound("currency b", null);
+        filter.SetSound(Sounds.Best, null);
+        filter.LoudJackpots = false;
+        Check("without them the filters are what they were", Filters().SequenceEqual(plain));
+        return log;
     }
 
     /// The list of currency prices and the button beside the exchange, on pictures of the game. "x,y.bmp" is a part of a 2560x1440

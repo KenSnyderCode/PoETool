@@ -51,6 +51,9 @@ worth 7 div while the other is worth nothing. It also keeps a list of what you d
 with current prices. Your own filters don't get touched. When prices change, type `/reloaditemfilter` in chat or relog to load
 the new prices.
 
+"Configure filter" in the settings lets you give each tier of drops your own sound. Bases that could be a Mageblood or a
+Headhunter can look and sound like the best drops.
+
 ### Stash search
 
 Click the search box in your stash or a shop and you get a list of common searches to click instead of writing regex.

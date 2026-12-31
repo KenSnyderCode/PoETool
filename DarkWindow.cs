@@ -47,6 +47,8 @@ class DarkWindow : Form
         _ = DwmSetWindowAttribute(Handle, 20, ref on, sizeof(int));
     }
 
+    protected FontFamily TitleFont => fonts.Families[0];
+
     protected System.Windows.Forms.Label AddTitle(string text, int x, int y, int w) => AddText(text, x, y, w, 38, Gold, new Font(fonts.Families[0], 22));
 
     protected void AddLine(int x, int y, int w) => Controls.Add(new Panel { Bounds = new Rectangle(x, y, w, 1), BackColor = Line });

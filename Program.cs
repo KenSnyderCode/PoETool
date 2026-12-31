@@ -115,7 +115,9 @@ static class Program
             // The same with the list of changes.
             window.ShowChanges(true);
             Photograph(window, Path.ChangeExtension(shot, ".changes.png"));
-            window.ShowChanges(false);
+            window.ShowSounds(true);
+            Photograph(window, Path.ChangeExtension(shot, ".sounds.png"));
+            window.ShowSounds(false);
             Photograph(window, Path.ChangeExtension(shot, ".after.png"));
             return 0;
         }
@@ -177,7 +179,7 @@ static class Program
         return 0;
     }
 
-    private static void Photograph(DarkWindow window, string path)
+    public static void Photograph(DarkWindow window, string path)
     {
         window.Show();
         // Its parts draw themselves one after another.

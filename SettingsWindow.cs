@@ -6,6 +6,8 @@ class SettingsWindow : DarkWindow
 {
     /// The height of the part about travelling.
     private const int Travel = 178;
+    /// Of the line about sounds.
+    private const int Sound = 40;
     /// And of the lines about the stash, rituals and the currency exchange.
     private const int Stash = 84;
 
@@ -17,9 +19,12 @@ class SettingsWindow : DarkWindow
     private readonly System.Windows.Forms.Label version;
     private readonly Button update;
     private readonly LinkLabel news;
+    /// For the sounds of drops, beside the rest as well.
+    private readonly Button sounds;
+    private readonly SoundsPanel soundsPanel;
     /// The versions and what changed in them, beside the rest once they are wanted.
     private readonly ChangesBox changes;
-    private readonly System.Windows.Forms.Label changesTitle;
+    private readonly System.Windows.Forms.Label changesTitle, soundsTitle;
     private readonly Button get;
     private readonly System.Windows.Forms.Label filterHint;
     /// The one that waits for new keys.
@@ -34,7 +39,7 @@ class SettingsWindow : DarkWindow
         SuspendLayout();
         // Room for hotkeys after the first.
         int more = 44 * (hotkeys.Count - 1);
-        ClientSize = new Size(440, 584 + more + Travel + Stash);
+        ClientSize = new Size(440, 584 + more + Sound + Travel + Stash);
         AddTitle("PoETool", 24, 18, 392);
         AddText("Hold Alt over an item in Path of Exile 2 to see how rare each modifier is. Keeps running when you close this window.", 24, 60, 392, 44, Soft);
         AddLine(24, 114, 392);
@@ -63,6 +68,10 @@ class SettingsWindow : DarkWindow
             ShowFilter();
         }
         AddText("Requires reload: type /reloaditemfilter in the game's chat.", 24, 354 + more, 392, 22, Dim);
+        AddText("Drop sounds and highlights", 24, 383 + more, 216, 32, Soft).TextAlign = ContentAlignment.MiddleLeft;
+        sounds = AddButton("Configure filter", 246, 381 + more, 170, 36);
+        sounds.Click += (_, _) => Expand(beside == soundsPanel ? null : soundsPanel);
+        more += Sound;
         AddLine(24, 388 + more, 392);
 
         var travel = AddCheck("One-click \"Go to hideout\" on offers", 24, 400 + more, 392, settings.TravelByClick);
@@ -111,11 +120,15 @@ class SettingsWindow : DarkWindow
             Bounds = new Rectangle(26, 495 + more, 226, 21), LinkColor = Gold, ActiveLinkColor = Soft, VisitedLinkColor = Gold, LinkBehavior = LinkBehavior.HoverUnderline,
         };
         Controls.Add(news);
-        news.LinkClicked += (_, _) => ShowChanges(!changes!.Visible);
+        news.LinkClicked += (_, _) => Expand(beside == changes ? null : changes);
         changesTitle = AddTitle("What's new", 464, 18, 350);
         changes = new ChangesBox { Bounds = new Rectangle(466, 64, 360, 584 + more - 64 - 22), BackColor = Back };
         Controls.Add(changes);
-        (changesTitle.Visible, changes.Visible) = (false, false);
+        soundsTitle = AddTitle("Configure filter", 464, 18, 350);
+        soundsPanel = new SoundsPanel(filter, TitleFont) { Bounds = new Rectangle(466, 64, 590, changes.Height) };
+        soundsPanel.Arrange(590, changes.Height);
+        Controls.Add(soundsPanel);
+        (changesTitle.Visible, changes.Visible, soundsTitle.Visible, soundsPanel.Visible) = (false, false, false, false);
         update = AddButton("", 256, 477 + more, 160, 36);
         update.Click += (_, _) => { if (updater.Newer is null) CheckForUpdate(); else UpdatePressed?.Invoke(); };
 
@@ -141,17 +154,28 @@ class SettingsWindow : DarkWindow
         Bounds = new(Left, screen.Top, Width + SystemInformation.VerticalScrollBarWidth, screen.Height);
     }
 
-    /// Makes the window wider for the list of changes, or as it was.
-    public void ShowChanges(bool show)
+    /// How much wider the window is now.
+    private int extra;
+    /// What it shows there.
+    private Control? beside;
+
+    public void ShowChanges(bool show) => Expand(show ? changes : null);
+    public void ShowSounds(bool show) => Expand(show ? soundsPanel : null);
+
+    /// Makes the window wider for the list of changes or the sounds, or as it was for null.
+    private void Expand(Control? part)
     {
-        if (show == changes.Visible) return;
-        int room = changes.Right + LogicalToDeviceUnits(14) - LogicalToDeviceUnits(440);
-        if (show) FillChanges();
-        ClientSize = new(ClientSize.Width + (show ? room : -room), ClientSize.Height);
-        (changesTitle.Visible, changes.Visible) = (show, show);
-        news.Text = show ? "Hide what's new" : "What's new";
+        int room = part is null ? 0 : part.Right + LogicalToDeviceUnits(14) - LogicalToDeviceUnits(440);
+        if (part == changes) FillChanges();
+        if (part == soundsPanel) soundsPanel.Fill();
+        ClientSize = new(ClientSize.Width - extra + room, ClientSize.Height);
+        (extra, beside) = (room, part);
+        (changesTitle.Visible, changes.Visible) = (part == changes, part == changes);
+        (soundsTitle.Visible, soundsPanel.Visible) = (part == soundsPanel, part == soundsPanel);
+        news.Text = part == changes ? "Hide what's new" : "What's new";
+        sounds.Text = part == soundsPanel ? "Hide" : "Configure filter";
         var screen = Screen.FromControl(this).WorkingArea;
-        if (!Hidden && show && Right > screen.Right) Left = Math.Max(screen.Left, screen.Right - Width);
+        if (!Hidden && part is not null && Right > screen.Right) Left = Math.Max(screen.Left, screen.Right - Width);
     }
 
     private void FillChanges() => changes.Show([.. (updater.NewerChanges ?? Changes.Own()).Where(c => c.Version <= (updater.Newer ?? Updater.Current))], Updater.Current, Gold, Soft, Dim);
@@ -160,8 +184,8 @@ class SettingsWindow : DarkWindow
     public void ShowUpdate(string result = "")
     {
         (version.Text, version.ForeColor) = updater.Newer is { } newer ? ($"{newer} is ready (you have {Updater.Current})", Soft) : ($"Version {Updater.Current}{result}", Dim);
-        news.Text = changes.Visible ? "Hide what's new" : "What's new";
-        if (changes.Visible) FillChanges();
+        news.Text = beside == changes ? "Hide what's new" : "What's new";
+        if (beside == changes) FillChanges();
         update.ForeColor = updater.Newer is null ? Soft : Gold;
         (update.Text, update.Enabled) = updater.Busy ? ("Updating…", false) : (updater.Newer is null ? "Check for updates" : "Update", true);
     }
@@ -181,6 +205,7 @@ class SettingsWindow : DarkWindow
         (filterHint.Text, filterHint.ForeColor) = filter.Status != ""
             ? (filter.Status, filter.Failed ? Warning : Dim)
             : ("Adds 7 filters to the game, Soft to Uber Plus Strict, sorted by market prices. Your own filters are not touched.", Dim);
+        if (beside == soundsPanel) soundsPanel.Fill();
     }
 
     private async void SwitchFilter()

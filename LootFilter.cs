@@ -39,7 +39,8 @@ static partial class LootFilter
 
     /// The new filter text and what moved. Drops worth `best` divines get the best look and sound. Uniques and lineage gems worth less than uniquesFrom exalted are hidden; 0 leaves that to the filter.
     /// Throws InvalidDataException when the filter has no price tiers.
-    public static (string Text, List<Move> Moves) Build(string source, string sourceName, Prices prices, double best, int uniquesFrom = 0)
+    public static (string Text, List<Move> Moves) Build(string source, string sourceName, Prices prices, double best, int uniquesFrom = 0,
+        Dictionary<string, string>? sounds = null, bool loudJackpots = false)
     {
         var lines = source.Split('\n').Select(l => l.TrimEnd('\r')).ToList();
         ShowBases(lines, prices.Bases ?? []);
@@ -86,6 +87,8 @@ static partial class LootFilter
         SortTablets(lines, prices.Tablets ?? [], steps, moves);
         SortSplinters(lines, loudest, prices, steps, moves);
         if (verisium) SortVerisium(lines, looks, each![0], steps, moves);
+        if (loudJackpots && loudest is not null) RaiseJackpots(lines, loudest);
+        ChangeSounds(lines, sounds ?? []);
         Check(source, lines);
         string[] header =
         [
@@ -145,7 +148,7 @@ static partial class LootFilter
         var before = source.Split('\n').Select(l => l.TrimEnd('\r')).ToList();
         var words = before.Select(Word).ToHashSet();
         var names = before.SelectMany(l => Quoted().Matches(l)).Select(m => m.Value).ToHashSet();
-        bool fine = made.Any(l => l.StartsWith("Show")) && made.Where(l => !l.TrimStart().StartsWith('#')).All(l =>
+        bool fine = made.Any(l => l.StartsWith("Show")) && made.Where(l => !l.TrimStart().StartsWith('#')).All(l => SoundLine().IsMatch(l) ||
             words.Contains(Word(l)) && l.Count(c => c == '"') % 2 == 0 && Quoted().Matches(l).All(m => names.Contains(m.Value))
             && (Word(l) != "BaseType" || l.Contains('"')));
         if (!fine) throw new InvalidDataException("The new loot filter did not pass its check, so the last one stays.");
@@ -223,6 +226,75 @@ static partial class LootFilter
                 moves.Add(new Move(item, Lineage, tier.Name, "hidden", price[0]));
             }
         return cheap;
+    }
+
+    private static bool IsSound(string line) => line.TrimStart().StartsWith("PlayAlertSound ");
+
+    /// The bases that can be a unique worth a lot.
+    private const string Jackpots = "multispecialhigh";
+
+    /// Shows those like the best drops, whatever unique it turns out to be: some players rather pick up ten cheap ones than miss it.
+    private static void RaiseJackpots(List<string> lines, List<string> best)
+    {
+        int at = lines.FindIndex(l => l.StartsWith("Show") && l.Contains($"$type->uniques $tier->{Jackpots} "));
+        if (at < 0) return;
+        var block = lines.Skip(at + 1).TakeWhile(l => l.StartsWith('\t')).ToList();
+        lines.RemoveRange(at + 1, block.Count);
+        lines.InsertRange(at + 1, block.Where(l => !LookLine().IsMatch(l)).Concat(best.Where(l => LookLine().IsMatch(l))));
+    }
+
+    /// Every look gets the sound that was chosen for it. An item has the look its price and the strictness give it, so its sound
+    /// changes with that.
+    private static void ChangeSounds(List<string> lines, Dictionary<string, string> sounds)
+    {
+        if (sounds.Count == 0) return;
+        for (int i = 0; i < lines.Count; i++)
+        {
+            if (!lines[i].StartsWith("Show")) continue;
+            int end = i + 1;
+            while (end < lines.Count && lines[end].StartsWith('\t')) end++;
+            int at = lines.FindIndex(i, end - i, IsSound);
+            if (at >= 0 && LookOf(lines.GetRange(i, end - i)) is { } look && sounds.TryGetValue(look.Id, out var file)) lines[at] = $"\tCustomAlertSound \"{file}\" 300";
+        }
+    }
+
+    private static string? Value(List<string> block, string word) => block.Find(l => l.StartsWith($"\t{word} "))?[(word.Length + 2)..].Trim();
+
+    private static Sounds.Look? LookOf(List<string> block)
+    {
+        // The fourth number is how much shines through.
+        string Paint(string word) => string.Join(' ', (Value(block, word) ?? "").Split(' ').Take(3));
+        var key = $"{Paint("SetTextColor")}|{Paint("SetBackgroundColor")}|{Value(block, "PlayEffect")}";
+        return Array.Find(Sounds.Looks, l => l.Keys.Contains(key));
+    }
+
+    /// How a drop looks: the beam and the icon are as the filter has them.
+    public record Sample(int Size, Color Text, Color Border, Color Back, string Beam, string Icon, List<string> Items);
+
+    /// The looks in a finished filter that have a sound, and what is shown with each.
+    public static Dictionary<string, Sample> Samples(string filter)
+    {
+        var samples = new Dictionary<string, Sample>();
+        var seen = new HashSet<string>();
+        var lines = filter.Split('\n').Select(l => l.TrimEnd('\r')).ToList();
+        for (int i = 0; i < lines.Count; i++)
+        {
+            if (!lines[i].StartsWith("Show") && !lines[i].StartsWith("Hide")) continue;
+            var block = lines.Skip(i + 1).TakeWhile(l => l.StartsWith('\t')).ToList();
+            var names = block.Find(l => l.StartsWith("\tBaseType == \"")) is { } list ? Quoted().Matches(list).Select(m => m.Groups[1].Value).ToList() : [];
+            // Only what is shown so whatever else is true of it, and by the first block, as in the game.
+            bool plain = block.All(l => l.StartsWith("\tClass ") || l.StartsWith("\tBaseType ") || LookLine().IsMatch(l));
+            names = plain ? names.Where(seen.Add).ToList() : [];
+            if (!lines[i].StartsWith("Show") || !block.Any(l => l.Contains("AlertSound ")) || LookOf(block) is not { } look) continue;
+            if (!samples.TryGetValue(look.Id, out var sample))
+            {
+                Color Paint(string word, Color otherwise) => Value(block, word)?.Split(' ').Select(int.Parse).ToArray() is { Length: >= 3 } c ? Color.FromArgb(c.Length > 3 ? c[3] : 255, c[0], c[1], c[2]) : otherwise;
+                samples[look.Id] = sample = new(int.Parse(Value(block, "SetFontSize") ?? "32"), Paint("SetTextColor", Color.White), Paint("SetBorderColor", Color.Transparent),
+                    Paint("SetBackgroundColor", Color.Black), Value(block, "PlayEffect") ?? "", Value(block, "MinimapIcon") ?? "", []);
+            }
+            sample.Items.AddRange(names);
+        }
+        return samples;
     }
 
     private static void HideGems(List<string> lines, List<string> gems)
@@ -434,5 +506,7 @@ static partial class LootFilter
     [GeneratedRegex(@"^\t(Set|Play|Minimap|CustomAlertSound|DisableDropSound|EnableDropSound)")] private static partial Regex LookLine();
     [GeneratedRegex(@"^#Show\b.*\$type->endgame->normalcraft->economy \$tier->(\S+)")] private static partial Regex BaseHead();
     [GeneratedRegex(@"^\s+(#|Class |BaseType == |Rarity Unique|Set|Play|Minimap|CustomAlertSound|DisableDropSound|EnableDropSound)")] private static partial Regex PlainLine();
+    /// The only line that is not NeverSink's.
+    [GeneratedRegex("^\tCustomAlertSound \"PoETool sound [A-Za-z0-9 _-]+\\.mp3\" 300$")] private static partial Regex SoundLine();
     [GeneratedRegex("\"([^\"]+)\"")] private static partial Regex Quoted();
 }

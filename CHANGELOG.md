@@ -2,6 +2,10 @@
 
 PoETool shows this list in its settings window. One short line for each change.
 
+## 0.1.15 (December 31)
+- Loot filters: pick your own sound for each tier of drops, under "Configure filter" in the settings.
+- Loot filters: bases that could be a very valuable unique, like Utility Belt, can optionally look and sound like the best drops.
+
 ## 0.1.14 (December 31)
 - Loot filters: tablets are sorted by price, separately for normal, magic and rare ones.
 - Settings: "What's new" shows what changed in each version.

@@ -42,6 +42,35 @@ class FilterUpdater(Settings settings)
         if (IsOn) Write();
     }
 
+    /// Another sound for a look; null for the filter's own.
+    public void SetSound(string look, string? sound)
+    {
+        if (sound is null) settings.Sounds.Remove(look);
+        else settings.Sounds[look] = sound;
+        settings.Save();
+        if (IsOn) Write();
+    }
+
+    public bool LoudJackpots
+    {
+        get => settings.LoudJackpots;
+        set
+        {
+            settings.LoudJackpots = value;
+            settings.Save();
+            if (IsOn) Write();
+        }
+    }
+
+    public string? SoundOf(string look) => settings.Sounds.GetValueOrDefault(look) is { } sound && Sounds.IsFile(sound) ? sound : null;
+
+    /// The filter as the game reads it, or null when there is none.
+    public static string? Read(int level)
+    {
+        try { return File.ReadAllText(Path.Combine(GameFolder, $"PoETool {Levels[level].Name}.filter")); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+    }
+
     /// Stops updating. The filters stay in the game's folder, as the game may be using one.
     public void TurnOff()
     {
@@ -112,6 +141,7 @@ class FilterUpdater(Settings settings)
             var version = File.ReadAllText(Path.Combine(FilterFolder, "version.txt")).Trim();
             bool changed = false;
             Directory.CreateDirectory(GameFolder);
+            var sounds = Sounds.Place(settings.Sounds, GameFolder);
             foreach (var (file, name, best) in Levels)
             {
                 var target = Path.Combine(GameFolder, $"PoETool {name}.filter");
@@ -119,7 +149,7 @@ class FilterUpdater(Settings settings)
                 if (now is not null && !now.StartsWith(LootFilter.Mark))
                     throw new InvalidDataException($"\"PoETool {name}\" in the game's folder was not made by PoETool, so it was left alone. Rename it first.");
                 var (text, _) = LootFilter.Build(File.ReadAllText(Path.Combine(FilterFolder, file + ".filter")), $"NeverSink's {file} {version}", prices, best,
-                    settings.HideCheapUniques ? settings.UniquesFrom : 0);
+                    settings.HideCheapUniques ? settings.UniquesFrom : 0, sounds, settings.LoudJackpots);
                 if (now == text) continue;
                 File.WriteAllText(target + ".new", text);
                 File.Move(target + ".new", target, true);
@@ -139,17 +169,25 @@ class FilterUpdater(Settings settings)
     }
 
     /// Whether one of these filters is the one picked in the game's options.
-    private static bool UsedInGame()
+    private static bool UsedInGame() => InGame is not null;
+
+    /// Which of the levels that is.
+    public static int? LevelInGame => InGame is { } name && Array.FindIndex(Levels, l => name == $"PoETool {l.Name}.filter") is >= 0 and var level ? level : null;
+
+    private static string? InGame
     {
-        try
+        get
         {
-            using var file = new FileStream(Path.Combine(GameFolder, "poe2_production_Config.ini"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            using var text = new StreamReader(file);
-            while (text.ReadLine() is { } line)
-                if (line.StartsWith("item_filter=")) return line.StartsWith("item_filter=PoETool ");
+            try
+            {
+                using var file = new FileStream(Path.Combine(GameFolder, "poe2_production_Config.ini"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var text = new StreamReader(file);
+                while (text.ReadLine() is { } line)
+                    if (line.StartsWith("item_filter=")) return line.StartsWith("item_filter=PoETool ") ? line["item_filter=".Length..].Trim() : null;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            return null;
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-        return false;
     }
 
     private static string FilterFolder => new[] { Path.Combine(Downloaded, "filters"), Path.Combine(Shipped, "filters") }
