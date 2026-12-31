@@ -139,7 +139,7 @@ class StashHelper : IDisposable
         Tell("");
         if (because is { On: true })
         {
-            foreach (var other in terms) if (other.Id == because.Opposite) other.On = false;
+            StashSearch.MakeRoom(terms, because);
             if (StashSearch.Text(terms).Length > StashSearch.Longest)
             {
                 because.On = false;

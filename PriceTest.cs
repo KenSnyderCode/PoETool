@@ -129,8 +129,35 @@ static class PriceTest
         var terms = StashSearch.Terms();
         int longest = 0;
         foreach (var t in terms) t.On = StashSearch.IsOnBar(t);
-        for (int least = 1; least <= 199; least++) { foreach (var t in terms) t.Set(least); longest = Math.Max(longest, StashSearch.Text(terms).Length); }
+        for (int least = 1; least <= 199; least++) for (int many = 1; many <= 8; many++) { foreach (var t in terms) t.Set(t.Id == "mods" ? many : least); longest = Math.Max(longest, StashSearch.Text(terms).Length); }
         Check($"longest search of the buttons {longest} of {StashSearch.Longest}", longest <= StashSearch.Longest);
+        // The button for corrupted, and what can't be on together with "Not corrupted" in the list.
+        var around = StashSearch.Terms();
+        using (var buttons = new StashBarView(around, new(2560, 1440), font))
+        {
+            buttons.SearchWanted += (because, _) => { if (because is { On: true }) StashSearch.MakeRoom(around, because); };
+            foreach (var expected in new[] { "\"corrupted\"", "", "\"corrupted\"" })
+            {
+                buttons.Draw(0, out _).Dispose();
+                buttons.Click(new(760, 40));
+                Check($"corrupted button: {StashSearch.Text(around)}", StashSearch.Text(around) == expected);
+            }
+            StashTerm Of(string id) => around.First(t => t.Id == id);
+            Of("clean").On = true;
+            StashSearch.MakeRoom(around, Of("clean"));
+            Check("not corrupted turns off corrupted", Of("clean").On && !Of("corrupted").On);
+            buttons.Draw(0, out _).Dispose();
+            buttons.Click(new(760, 40));
+            Check("the button turns off not corrupted", Of("corrupted").On && !Of("clean").On);
+            (Of("corrupted").On, Of("clean").On) = (false, true);
+            Of("mods").Set(8);
+            Of("mods").On = true;
+            StashSearch.MakeRoom(around, Of("clean"));
+            Check("not corrupted turns off more than 6 modifiers", Of("clean").On && !Of("mods").On);
+            Of("mods").On = true;
+            StashSearch.MakeRoom(around, Of("mods"));
+            Check("more than 6 modifiers turns off not corrupted", !Of("clean").On && Of("mods").On);
+        }
         // An item with each, on the limit and one short of it.
         void Finds(string id, int least, string item, bool expected)
         {
@@ -168,7 +195,7 @@ static class PriceTest
             if (!spot.Open || !spot.IsMaps && drawn >= 3) continue;
             drawn++;
             var shown = StashSearch.Terms();
-            foreach (var t in shown) t.On = t.Id is "rarity" or "mods" or "life" or "clean";
+            foreach (var t in shown) t.On = t.Id is "rarity" or "mods" or "life" or "corrupted";
             if (drawn > 1) shown.First(t => t.Id == "mods").Set(8);
             float scale = TooltipSpot.Scale(picture.Height);
             foreach (StashPanel view in spot.IsMaps ? new StashPanel[] { new StashBarView(shown, picture.Size, font), new StashListView(shown, picture.Size, font, false) } : [new StashListView(shown, picture.Size, font, spot.Place == StashPlace.Shop)])

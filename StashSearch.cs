@@ -73,17 +73,32 @@ static class StashSearch
             Map("effect", "Effectiveness", 20, @"effectiveness: \+"),
             // The number of modifiers itself is nowhere in an item's text. More than six takes a corruption, and that is
             // as close as the game's search gets, because it can't count lines.
-            new("mods", StashGroup.Waystones, "Modifiers", "", 6, 99, n => n > Revives ? "revives available: 0\" \"corrupted" : "revives available: " + (n == Revives ? "0" : $"[0-{Revives - n}]"))
+            new("mods", StashGroup.Waystones, "Modifiers", "", 6, 99, n => n > Revives ? "ves available: 0\" \"corrupted" : "ves available: " + (n == Revives ? "0" : $"[0-{Revives - n}]"))
                 { Note = n => n > Revives ? "corrupted with 6+" : "" },
             new("tier", StashGroup.Waystones, "Tier", "", 15, 16, n => @"waystone \(tier " + AtLeast(n)),
         ];
     }
 
     /// The ones that have buttons under the tab for waystones.
-    public static bool IsOnBar(StashTerm term) => term.Group == StashGroup.Waystones && term.Id != "tier";
+    public static bool IsOnBar(StashTerm term) => term.Group == StashGroup.Waystones && term.Id != "tier" || term.Id == "corrupted";
+
+    /// Turns off what can't be true together with the one that was just turned on.
+    public static void MakeRoom(List<StashTerm> terms, StashTerm wanted)
+    {
+        foreach (var other in terms)
+            if (other.Id == wanted.Opposite || IsCorruptedOnly(other) && wanted.Id == "clean" || IsCorruptedOnly(wanted) && other.Id == "clean") other.On = false;
+    }
+
+    private static bool IsCorruptedOnly(StashTerm term) => term.Id == "mods" && term.Least > Revives;
 
     /// An item has to match all of them. Empty when none is on.
-    public static string Text(IEnumerable<StashTerm> terms) => string.Join(' ', terms.Where(t => t.On).Select(t => $"\"{t.Pattern}\""));
+    public static string Text(IEnumerable<StashTerm> terms)
+    {
+        var on = terms.Where(t => t.On).ToList();
+        // Not twice, as there is little room.
+        if (on.Any(IsCorruptedOnly)) on.RemoveAll(t => t.Id == "corrupted");
+        return string.Join(' ', on.Select(t => $"\"{t.Pattern}\""));
+    }
 
     /// Matches the start of every number that is `least` or more. A longer number is always enough, so what
     /// comes after does not matter.

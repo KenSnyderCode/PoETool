@@ -132,14 +132,14 @@ class StashBarView : StashPanel
     /// The middle of the upper line, and as far from the bottom the lower one.
     private const float LineAt = 10;
 
+    private const float NameSize = 20;
+
     private readonly List<StashTerm> mine;
-    private readonly float each;
 
     public StashBarView(List<StashTerm> terms, Size game, string font) : base(terms, game, font)
     {
-        mine = [.. terms.Where(StashSearch.IsOnBar)];
+        mine = [.. terms.Where(StashSearch.IsOnBar).OrderBy(t => t.Id == "corrupted")];
         PanelWidth = Wide;
-        each = Wide / mine.Count;
     }
 
     public override Rectangle Place => Scaled(Left, Top, Wide, High);
@@ -147,14 +147,21 @@ class StashBarView : StashPanel
     protected override void Compose(Graphics g)
     {
         using (var back = new SolidBrush(Color.FromArgb(150, 0, 0, 0))) g.FillRectangle(back, 0, LineAt, Wide, High - 2 * LineAt);
+        // As wide as their names, with the same room around each.
+        var names = mine.Select(t => Width(g, t.Name, NameSize)).ToList();
+        float room = (Wide - names.Sum()) / mine.Count, x = 0;
+        var diamonds = new List<float>();
         for (int i = 0; i < mine.Count; i++)
         {
-            if (i > 0) Fading(g, new(i * each - 0.5f, LineAt + 8, 1, High - 2 * LineAt - 16), Rgb(0x6b5630), 90);
-            DrawTerm(g, mine[i], new(i * each, LineAt, each, High - 2 * LineAt));
+            var area = new RectangleF(x, LineAt, names[i] + room, High - 2 * LineAt);
+            if (i > 0) Fading(g, new(x - 0.5f, LineAt + 8, 1, High - 2 * LineAt - 16), Rgb(0x6b5630), 90);
+            DrawTerm(g, mine[i], area);
+            if (mine[i].On) diamonds.Add(x + area.Width / 2);
+            x += area.Width;
         }
         Rule(g, LineAt - 8);
         Rule(g, High - LineAt - 8);
-        for (int i = 0; i < mine.Count; i++) if (mine[i].On) DrawDiamond(g, (i + 0.5f) * each, LineAt, 8, true);
+        foreach (float middle in diamonds) DrawDiamond(g, middle, LineAt, 8, true);
     }
 
     private void DrawTerm(Graphics g, StashTerm term, RectangleF area)
@@ -162,11 +169,12 @@ class StashBarView : StashPanel
         bool on = term.On, over = Hover == term.Id || Hover == NumberOf(term);
         if (on || over) Shine(g, area, on ? over ? 190 : 155 : 70);
         float centre = area.X + area.Width / 2;
-        Text(g, term.Name, 20, on ? Rgb(0xffe9b8) : over ? Rgb(0xd8c79a) : Pale, centre - Width(g, term.Name, 20) / 2, area.Y + 26);
+        Text(g, term.Name, NameSize, on ? Rgb(0xffe9b8) : over ? Rgb(0xd8c79a) : Pale, centre - Width(g, term.Name, NameSize) / 2, area.Y + (term.HasNumber ? 26 : area.Height / 2));
         AddSpots(term, area, new(centre - 45, area.Y + 42, 90, 38));
+        if (!term.HasNumber) return;
         DrawNumber(g, term, 27, on ? Gold : Rgb(0x8a8272), centre, area.Y + 60, 90);
         var note = term.Note(term.Least);
-        if (note != "" && Typing != term && Hover != NumberOf(term)) Text(g, note, 15, on ? Rgb(0xd8c79a) : Hint, centre - Width(g, note, 15) / 2, area.Y + 79);
+        if (note != "" && Typing != term && Hover != NumberOf(term)) Text(g, note, 13, on ? Rgb(0xd8c79a) : Hint, centre - Width(g, note, 13) / 2, area.Y + 79);
     }
 
     /// Light that falls from the middle of the upper line.

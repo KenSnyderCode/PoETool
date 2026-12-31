@@ -49,7 +49,7 @@ the new prices.
 ### Stash search
 
 Click the search box in your stash or a shop and you get a list of common searches to click instead of writing regex.
-The waystone tab gets buttons for rarity, pack size and so on.
+The waystone tab gets buttons for rarity, pack size, corrupted and so on.
 
 You can change the hotkeys and turn most of this off in the settings (double-click the tray icon).
 
