@@ -269,7 +269,7 @@ static partial class LootFilter
     }
 
     /// How a drop looks: the beam and the icon are as the filter has them.
-    public record Sample(int Size, Color Text, Color Border, Color Back, string Beam, string Icon, List<string> Items);
+    public record Sample(int Size, Color Text, Color Border, Color Back, string Beam, string Icon, List<string> Items, Dictionary<string, string> Kinds);
 
     /// The looks in a finished filter that have a sound, and what is shown with each.
     public static Dictionary<string, Sample> Samples(string filter)
@@ -290,12 +290,22 @@ static partial class LootFilter
             {
                 Color Paint(string word, Color otherwise) => Value(block, word)?.Split(' ').Select(int.Parse).ToArray() is { Length: >= 3 } c ? Color.FromArgb(c.Length > 3 ? c[3] : 255, c[0], c[1], c[2]) : otherwise;
                 samples[look.Id] = sample = new(int.Parse(Value(block, "SetFontSize") ?? "32"), Paint("SetTextColor", Color.White), Paint("SetBorderColor", Color.Transparent),
-                    Paint("SetBackgroundColor", Color.Black), Value(block, "PlayEffect") ?? "", Value(block, "MinimapIcon") ?? "", []);
+                    Paint("SetBackgroundColor", Color.Black), Value(block, "PlayEffect") ?? "", Value(block, "MinimapIcon") ?? "", [], []);
             }
             sample.Items.AddRange(names);
+            string kind = Kind(lines[i]);
+            foreach (var name in names) sample.Kinds.TryAdd(name, kind);
         }
         return samples;
     }
+
+    public static readonly string[] KindOrder = ["Currency", "Omens", "Essences", "Catalysts", "Liquid emotions", "Runes, soul cores and idols", "Fragments", "Gems", "Other"];
+
+    /// What sort of items a block is about, by the name the filter gives it.
+    private static string Kind(string head) =>
+        head.Contains("->omen ") ? "Omens" : head.Contains("->essence ") ? "Essences" : head.Contains("->catalysts ") ? "Catalysts" : head.Contains("->emotions ") ? "Liquid emotions"
+        : head.Contains("$type->sockets") ? "Runes, soul cores and idols" : head.Contains("$type->gems") ? "Gems" : head.Contains("$type->fragments") ? "Fragments"
+        : head.Contains("$type->currency ") ? "Currency" : "Other";
 
     private static void HideGems(List<string> lines, List<string> gems)
     {

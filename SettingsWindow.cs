@@ -5,11 +5,18 @@ namespace PoETool;
 class SettingsWindow : DarkWindow
 {
     /// The height of the part about travelling.
-    private const int Travel = 178;
+    private const int Travel = 150;
     /// Of the line about sounds.
     private const int Sound = 40;
     /// And of the lines about the stash, rituals and the currency exchange.
     private const int Stash = 84;
+
+    /// Sizes at 96 dots per inch: the column with the settings, and what is beside it. That gets the rest of the window.
+    private const int Column = 440, Beside = 466, BesideTop = 64, RightEdge = 14, BottomEdge = 22;
+
+    /// The settings. They scroll when the window is too low for them.
+    private readonly ScrollColumn column = new();
+    protected override Control Body => column;
 
     /// The hotkeys, each with its button.
     private readonly List<(Hotkey Hotkey, Button Button)> rows = [];
@@ -36,10 +43,11 @@ class SettingsWindow : DarkWindow
     {
         this.filter = filter;
         this.updater = updater;
-        SuspendLayout();
+        FormBorderStyle = FormBorderStyle.Sizable;
+        Controls.Add(column);
         // Room for hotkeys after the first.
         int more = 44 * (hotkeys.Count - 1);
-        ClientSize = new Size(440, 584 + more + Sound + Travel + Stash);
+        ClientSize = new Size(Column, 584 + more + Sound + Travel + Stash);
         AddTitle("PoETool", 24, 18, 392);
         AddText("Hold Alt over an item in Path of Exile 2 to see how rare each modifier is. Keeps running when you close this window.", 24, 60, 392, 44, Soft);
         AddLine(24, 114, 392);
@@ -58,7 +66,9 @@ class SettingsWindow : DarkWindow
             Bounds = new Rectangle(238, 325 + more, 62, 26), Minimum = 2, Maximum = 9999, Value = Math.Clamp(settings.UniquesFrom, 2, 9999),
             BackColor = Raised, ForeColor = Gold, BorderStyle = BorderStyle.FixedSingle, TextAlign = HorizontalAlignment.Right,
         };
-        Controls.Add(from);
+        // The wheel is for scrolling, not for changing a number on the way.
+        from.MouseWheel += (_, e) => ((HandledMouseEventArgs)e).Handled = true;
+        column.Controls.Add(from);
         AddText("exalted", 306, 324 + more, 110, 28, Soft).TextAlign = ContentAlignment.MiddleLeft;
         hide.CheckedChanged += (_, _) => HideUniques();
         from.ValueChanged += (_, _) => HideUniques();
@@ -75,17 +85,15 @@ class SettingsWindow : DarkWindow
         AddLine(24, 388 + more, 392);
 
         var travel = AddCheck("One-click \"Go to hideout\" on offers", 24, 400 + more, 392, settings.TravelByClick);
-        var bigger = AddCheck("Use my login for searches the site refuses", 24, 428 + more, 392, settings.SearchWithLogin);
-        var about = AddText("", 24, 457 + more, 392, 60, Dim);
-        var signIn = AddButton("Sign in", 24, 520 + more, 122, 34);
-        var signOut = AddButton("Sign out", 159, 520 + more, 122, 34);
+        var about = AddText("", 24, 429 + more, 392, 60, Dim);
+        var signIn = AddButton("Sign in", 24, 492 + more, 122, 34);
+        var signOut = AddButton("Sign out", 159, 492 + more, 122, 34);
         void ShowTravel(string? text = null)
         {
-            (signIn.Enabled, signOut.Enabled) = (travel.Checked || bigger.Checked, TradeBrowser.HasLogin);
+            (signIn.Enabled, signOut.Enabled) = (travel.Checked, TradeBrowser.HasLogin);
             about.Text = text ?? "Uses your trade site login in PoETool's own browser window. The login stays on this PC and PoETool never reads it. GGG does not officially offer this to tools, so use it at your own risk.";
         }
         travel.CheckedChanged += (_, _) => { settings.TravelByClick = travel.Checked; settings.Save(); ShowTravel(); };
-        bigger.CheckedChanged += (_, _) => { settings.SearchWithLogin = bigger.Checked; settings.Save(); ShowTravel(); };
         signIn.Click += async (_, _) =>
         {
             var problem = await browser.SignIn();
@@ -94,6 +102,9 @@ class SettingsWindow : DarkWindow
         signOut.Click += async (_, _) =>
         {
             signOut.Enabled = signIn.Enabled = false;
+            // The price check offers it again when the site refuses a search.
+            settings.SearchWithLogin = false;
+            settings.Save();
             bool gone = await browser.SignOut();
             if (!IsDisposed) ShowTravel(gone ? "Signed out. The login is deleted from this PC." : "Some files are still in use. Quit PoETool, start it again and sign out once more.");
         };
@@ -119,15 +130,13 @@ class SettingsWindow : DarkWindow
         {
             Bounds = new Rectangle(26, 495 + more, 226, 21), LinkColor = Gold, ActiveLinkColor = Soft, VisitedLinkColor = Gold, LinkBehavior = LinkBehavior.HoverUnderline,
         };
-        Controls.Add(news);
+        column.Controls.Add(news);
         news.LinkClicked += (_, _) => Expand(beside == changes ? null : changes);
         changesTitle = AddTitle("What's new", 464, 18, 350);
-        changes = new ChangesBox { Bounds = new Rectangle(466, 64, 360, 584 + more - 64 - 22), BackColor = Back };
-        Controls.Add(changes);
+        changes = new ChangesBox { BackColor = Back };
         soundsTitle = AddTitle("Configure filter", 464, 18, 350);
-        soundsPanel = new SoundsPanel(filter, TitleFont) { Bounds = new Rectangle(466, 64, 590, changes.Height) };
-        soundsPanel.Arrange(590, changes.Height);
-        Controls.Add(soundsPanel);
+        soundsPanel = new SoundsPanel(filter, TitleFont);
+        Controls.AddRange([changesTitle, changes, soundsTitle, soundsPanel]);
         (changesTitle.Visible, changes.Visible, soundsTitle.Visible, soundsPanel.Visible) = (false, false, false, false);
         update = AddButton("", 256, 477 + more, 160, 36);
         update.Click += (_, _) => { if (updater.Newer is null) CheckForUpdate(); else UpdatePressed?.Invoke(); };
@@ -144,19 +153,19 @@ class SettingsWindow : DarkWindow
         ShowUpdate();
     }
 
-    /// On a small or much enlarged screen it scrolls.
     protected override void OnLoad(EventArgs e)
     {
         base.OnLoad(e);
+        MinimumSize = Smallest();
         var screen = Screen.FromControl(this).WorkingArea;
-        if (Height <= screen.Height) return;
-        AutoScroll = true;
-        Bounds = new(Left, screen.Top, Width + SystemInformation.VerticalScrollBarWidth, screen.Height);
+        // Windows cuts a window that is made higher than the screen, so its height is only known for sure from what is in it.
+        int high = column.Controls.Cast<Control>().Max(c => c.Bottom) + LogicalToDeviceUnits(BottomEdge) + Height - ClientSize.Height;
+        Bounds = new(Left, Math.Max(screen.Top, screen.Top + (screen.Height - high) / 2), Width, Math.Min(high, screen.Height));
+        // Not before everything has its place, or it is off by some.
+        column.AutoScroll = true;
     }
 
-    /// How much wider the window is now.
-    private int extra;
-    /// What it shows there.
+    /// What it shows beside the settings.
     private Control? beside;
 
     public void ShowChanges(bool show) => Expand(show ? changes : null);
@@ -165,17 +174,47 @@ class SettingsWindow : DarkWindow
     /// Makes the window wider for the list of changes or the sounds, or as it was for null.
     private void Expand(Control? part)
     {
-        int room = part is null ? 0 : part.Right + LogicalToDeviceUnits(14) - LogicalToDeviceUnits(440);
-        if (part == changes) FillChanges();
-        if (part == soundsPanel) soundsPanel.Fill();
-        ClientSize = new(ClientSize.Width - extra + room, ClientSize.Height);
-        (extra, beside) = (room, part);
+        beside = part;
         (changesTitle.Visible, changes.Visible) = (part == changes, part == changes);
         (soundsTitle.Visible, soundsPanel.Visible) = (part == soundsPanel, part == soundsPanel);
         news.Text = part == changes ? "Hide what's new" : "What's new";
         sounds.Text = part == soundsPanel ? "Hide" : "Configure filter";
         var screen = Screen.FromControl(this).WorkingArea;
+        MinimumSize = Smallest();
+        int wide = part is null ? Column : Beside + (part == changes ? 360 : 590) + RightEdge;
+        Width = Math.Max(MinimumSize.Width, Math.Min(LogicalToDeviceUnits(wide) + Width - ClientSize.Width, screen.Width));
         if (!Hidden && part is not null && Right > screen.Right) Left = Math.Max(screen.Left, screen.Right - Width);
+        Arrange();
+        if (part == changes) FillChanges();
+        if (part == soundsPanel) soundsPanel.Fill();
+    }
+
+    /// The smallest useful size: what is beside the settings can be narrower than it starts.
+    private Size Smallest() => new Size(LogicalToDeviceUnits(beside is null ? Column : Beside + (beside == changes ? 240 : 500) + RightEdge), LogicalToDeviceUnits(320)) + (Size - ClientSize);
+
+    private void Arrange()
+    {
+        int At(int size) => LogicalToDeviceUnits(size);
+        column.Bounds = new(0, 0, beside is null ? ClientSize.Width : At(Column), ClientSize.Height);
+        changesTitle.Bounds = soundsTitle.Bounds = new(At(Beside - 2), At(18), At(350), At(38));
+        changes.Bounds = soundsPanel.Bounds = new(At(Beside), At(BesideTop), Math.Max(1, ClientSize.Width - At(Beside + RightEdge)), Math.Max(1, ClientSize.Height - At(BesideTop + BottomEdge)));
+    }
+
+    protected override void OnLayout(LayoutEventArgs e)
+    {
+        base.OnLayout(e);
+        if (soundsPanel is not null) Arrange();
+    }
+
+    /// Dragged to a screen with another scale, or the scale was changed.
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        MinimumSize = Size.Empty;
+        base.OnDpiChanged(e);
+        MinimumSize = Smallest();
+        Arrange();
+        if (beside == changes) FillChanges();
+        if (beside == soundsPanel) soundsPanel.Fill();
     }
 
     private void FillChanges() => changes.Show([.. (updater.NewerChanges ?? Changes.Own()).Where(c => c.Version <= (updater.Newer ?? Updater.Current))], Updater.Current, Gold, Soft, Dim);
@@ -276,5 +315,23 @@ class SettingsWindow : DarkWindow
     {
         base.OnDeactivate(e);
         if (listening is not null) Listen(null);
+    }
+
+    /// With a dark scroll bar. It would scroll to the button that has the keyboard whenever the window changes its size, which is
+    /// only wanted on the way through the buttons with Tab.
+    private class ScrollColumn : Panel
+    {
+        protected override Point ScrollToControl(Control active) => GetKeyState((int)Keys.Tab) < 0 ? base.ScrollToControl(active) : DisplayRectangle.Location;
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern short GetKeyState(int key);
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            _ = SetWindowTheme(Handle, "DarkMode_Explorer", null);
+        }
+
+        [System.Runtime.InteropServices.DllImport("uxtheme.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        private static extern int SetWindowTheme(nint window, string name, string? list);
     }
 }

@@ -537,6 +537,28 @@ static class PriceTest
         {
             window.ShowSounds(true);
             Program.Photograph(window, Path.Combine(folder, "panel.png"));
+            var panel = window.Controls.OfType<SoundsPanel>().First();
+            for (int row = 0, lists = 0; row < panel.RowCount; row++)
+            {
+                panel.ShowDrops(row);
+                if (panel.Drops is not { } list) continue;
+                var names = list.Names.ToList();
+                Check($"list {++lists} of what drops: {names.Count}, {list.Width}x{list.Height}, each once", names.Count > 0 && names.Distinct().Count() == names.Count && list.Height < 800);
+                Program.Photograph(list, Path.Combine(folder, $"drops{lists}.png"));
+            }
+            panel.ShowDrops(-1);
+            Check("the list closes", panel.Drops is null);
+
+            panel.PressReset("currency b");
+            Check("the arrow in a row returns only that one to default", filter.SoundOf("currency b") is null && filter.SoundOf(Sounds.Best) == own && filter.LoudJackpots);
+            filter.SetSound("currency b", own);
+
+            var (chosen, had) = (filter.Chosen, Filters().ToList());
+            panel.Reset();
+            Check("return to default: the filters are what they were, and nothing is chosen", filter.Chosen.IsDefault && Filters().SequenceEqual(plain));
+            Program.Photograph(window, Path.Combine(folder, "default.png"));
+            panel.Reset();
+            Check("undo: everything is back", !chosen.IsDefault && filter.Chosen.LoudJackpots == chosen.LoudJackpots && filter.Chosen.Sounds.OrderBy(x => x.Key).SequenceEqual(chosen.Sounds.OrderBy(x => x.Key)) && Filters().SequenceEqual(had));
         }
 
         File.Delete(Path.Combine(folder, own));

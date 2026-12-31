@@ -122,6 +122,10 @@ static class Program
             return 0;
         }
 
+        // PoETool --scale folder game: the windows as they are when Windows is set to 100, 125, 150 and 200%, and at other sizes.
+        // `game` is a folder in place of the game's, for the filters.
+        if (args is ["--scale", var scaled, var pretend]) return ScaleTest.Run(scaled, pretend, font);
+
         // PoETool --update out.txt: looks for a newer version, gets it and checks it, without starting it.
         if (args is ["--update", var found])
         {
@@ -179,7 +183,7 @@ static class Program
         return 0;
     }
 
-    public static void Photograph(DarkWindow window, string path)
+    public static void Photograph(Form window, string path)
     {
         window.Show();
         // Its parts draw themselves one after another.

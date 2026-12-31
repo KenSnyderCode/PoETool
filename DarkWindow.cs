@@ -11,8 +11,11 @@ class DarkWindow : Form
 
     private readonly PrivateFontCollection fonts = new();
 
+    /// The layout waits until the window has its parts and calls ResumeLayout. Without that, Windows set to anything but 100% would
+    /// scale the window while it is still empty, and its parts would then stay small around larger text.
     protected DarkWindow(string fontPath)
     {
+        SuspendLayout();
         fonts.AddFontFile(fontPath);
         AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
@@ -47,17 +50,20 @@ class DarkWindow : Form
         _ = DwmSetWindowAttribute(Handle, 20, ref on, sizeof(int));
     }
 
+    /// Where its parts go.
+    protected virtual Control Body => this;
+
     protected FontFamily TitleFont => fonts.Families[0];
 
     protected System.Windows.Forms.Label AddTitle(string text, int x, int y, int w) => AddText(text, x, y, w, 38, Gold, new Font(fonts.Families[0], 22));
 
-    protected void AddLine(int x, int y, int w) => Controls.Add(new Panel { Bounds = new Rectangle(x, y, w, 1), BackColor = Line });
+    protected void AddLine(int x, int y, int w) => Body.Controls.Add(new Panel { Bounds = new Rectangle(x, y, w, 1), BackColor = Line });
 
     protected System.Windows.Forms.Label AddText(string text, int x, int y, int w, int h, Color color, Font? font = null)
     {
         var label = new System.Windows.Forms.Label { Text = text, Bounds = new Rectangle(x, y, w, h), ForeColor = color, UseCompatibleTextRendering = font is not null, UseMnemonic = false };
         if (font is not null) label.Font = font;
-        Controls.Add(label);
+        Body.Controls.Add(label);
         return label;
     }
 
@@ -66,14 +72,14 @@ class DarkWindow : Form
         var button = new Button { Text = text, Bounds = new Rectangle(x, y, w, h), FlatStyle = FlatStyle.Flat, BackColor = Raised, ForeColor = Soft };
         button.FlatAppearance.BorderColor = Line;
         button.FlatAppearance.MouseOverBackColor = Color.FromArgb(50, 44, 36);
-        Controls.Add(button);
+        Body.Controls.Add(button);
         return button;
     }
 
     protected CheckBox AddCheck(string text, int x, int y, int w, bool on)
     {
         var box = new CheckBox { Text = text, Bounds = new Rectangle(x, y, w, 28), Checked = on, ForeColor = Soft };
-        Controls.Add(box);
+        Body.Controls.Add(box);
         return box;
     }
 

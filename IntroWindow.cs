@@ -10,7 +10,6 @@ class IntroWindow : DarkWindow
 
     public IntroWindow(bool firstTime, string craftKeys, string fontPath) : base(fontPath)
     {
-        SuspendLayout();
         const int x = 24, w = 392;
         ClientSize = new Size(440, 508);
         AddTitle(firstTime ? "Welcome to PoETool" : "How it works", 24, 18, 392);

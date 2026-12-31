@@ -7,7 +7,8 @@ namespace PoETool;
 /// that in the chosen strictness, and what it sounds like.
 class SoundsPanel : Panel
 {
-    private record Row(string Id, string Name, string Note, LootFilter.Sample Look);
+    /// `Drops` is everything that looks like this, by kind, for a list to open over the row.
+    private record Row(string Id, string Name, string Note, LootFilter.Sample Look, List<(string Kind, List<string> Names)>? Drops);
 
     private static readonly Color Back = Color.FromArgb(18, 16, 14), Raised = Color.FromArgb(36, 32, 27), Line = Color.FromArgb(92, 76, 50),
         Gold = Color.FromArgb(226, 196, 134), Soft = Color.FromArgb(196, 188, 174), Dim = Color.FromArgb(146, 138, 124), Warning = Color.FromArgb(255, 150, 90);
@@ -19,11 +20,21 @@ class SoundsPanel : Panel
     private readonly FontFamily title;
     private readonly ComboBox strictness = new() { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, BackColor = Raised, ForeColor = Soft };
     private readonly CheckBox jackpots = new() { Text = "Show bases that could be a very valuable unique, like Utility Belt, as best drops\n(may lead to disappointment)", ForeColor = Soft };
+    private readonly Button reset = new() { FlatStyle = FlatStyle.Flat, BackColor = Raised, ForeColor = Soft };
+    /// What was chosen before the last reset, until something else is.
+    private FilterUpdater.Choices? before;
     private readonly RowList list = new() { BorderStyle = BorderStyle.None, BackColor = Back, DrawMode = DrawMode.OwnerDrawFixed, IntegralHeight = false };
     private readonly System.Windows.Forms.Label note = new() { ForeColor = Dim, UseMnemonic = false };
     private readonly LinkLabel packs = new() { LinkColor = Gold, ActiveLinkColor = Soft, LinkBehavior = LinkBehavior.HoverUnderline, ForeColor = Dim, UseMnemonic = false };
     private readonly ContextMenuStrip menu = new() { ShowImageMargin = false, BackColor = Raised, ForeColor = Soft, Renderer = new ToolStripProfessionalRenderer(new Dark()) };
     private bool filling;
+    /// What drops with the look under the mouse, after a moment.
+    private readonly System.Windows.Forms.Timer soon = new() { Interval = 200 };
+    private DropList? drops;
+    private int over = -1;
+    /// Says what the arrow in a row does.
+    private readonly ToolTip hint = new() { OwnerDraw = true, InitialDelay = 300, ReshowDelay = 100 };
+    private bool overReset;
 
     /// For tests: instead of asking for a file.
     public Func<string?> Pick;
@@ -39,35 +50,75 @@ class SoundsPanel : Panel
         strictness.Items.AddRange([.. FilterUpdater.Levels.Select(l => l.Name[2..])]);
         strictness.SelectedIndex = FilterUpdater.LevelInGame ?? 0;
         strictness.SelectedIndexChanged += (_, _) => Fill();
-        jackpots.CheckedChanged += (_, _) => { if (filling) return; filter.LoudJackpots = jackpots.Checked; Saved(); };
+        jackpots.CheckedChanged += (_, _) => { if (filling) return; before = null; filter.LoudJackpots = jackpots.Checked; Saved(); };
+        reset.FlatAppearance.BorderColor = Line;
+        reset.FlatAppearance.MouseOverBackColor = Color.FromArgb(50, 44, 36);
+        reset.Click += (_, _) => Reset();
         list.DrawItem += (_, e) =>
         {
             if (list.Items[e.Index] is Row row) Draw(e.Graphics, e.Bounds, row);
             else DrawHeading(e.Graphics, e.Bounds, (string)list.Items[e.Index]);
         };
-        list.Pressed += Press;
+        list.Pressed += (index, at) => { ShowDrops(-1); Press(index, at); };
+        list.MouseMove += (_, e) =>
+        {
+            int index = list.IndexFromPoint(e.Location);
+            bool arrow = index >= 0 && index < list.Items.Count && list.Items[index] is Row under && filter.SoundOf(under.Id) is not null && ResetArea(list.GetItemRectangle(index)).Contains(e.Location);
+            if (arrow != overReset) hint.SetToolTip(list, (overReset = arrow) ? "Return to default" : null);
+            bool on = index >= 0 && index < list.Items.Count && list.Items[index] is Row { Drops: not null } && e.X < PlayArea(list.GetItemRectangle(index)).X && list.GetItemRectangle(index).Contains(e.Location);
+            if ((on ? index : -1) == over) return;
+            ShowDrops(-1);
+            over = on ? index : -1;
+            if (on) soon.Start();
+        };
+        hint.Draw += (_, e) =>
+        {
+            using (var fill = new SolidBrush(Raised)) e.Graphics.FillRectangle(fill, e.Bounds);
+            using (var edge = new Pen(Line)) e.Graphics.DrawRectangle(edge, 0, 0, e.Bounds.Width - 1, e.Bounds.Height - 1);
+            TextRenderer.DrawText(e.Graphics, e.ToolTipText, e.Font, e.Bounds, Soft, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        };
+        list.MouseLeave += (_, _) => ShowDrops(-1);
+        list.MouseWheel += (_, _) => ShowDrops(-1);
+        soon.Tick += (_, _) => ShowDrops(over);
         packs.Text = "Sound packs: coming soon. Made one? Share it on GitHub.";
         packs.LinkArea = new(packs.Text.IndexOf("Share"), "Share it on GitHub".Length);
         packs.LinkClicked += (_, _) => CraftOfExile.OpenLink("https://github.com/KenSnyderCode/PoETool/issues");
-        Controls.AddRange([strictness, jackpots, list, note, packs]);
+        Controls.AddRange([strictness, reset, jackpots, list, note, packs]);
     }
 
-    /// Its parts, for a size at 96 dots per inch: the window's own scaling does the rest.
-    public void Arrange(int width, int height)
+    private bool arranging;
+
+    /// The list gets the room the others leave.
+    protected override void OnLayout(LayoutEventArgs e)
     {
-        strictness.Bounds = new(0, 0, 150, 26);
-        jackpots.Bounds = new(0, 32, width, 40);
-        list.Bounds = new(0, 78, width, height - 78 - 66);
-        note.Bounds = new(0, height - 60, width, 38);
-        packs.Bounds = new(0, height - 21, width, 21);
+        base.OnLayout(e);
+        if (arranging || packs is null) return;
+        arranging = true;
+        int At(int size) => LogicalToDeviceUnits(size);
+        var (width, height) = (ClientSize.Width, ClientSize.Height);
+        strictness.Bounds = new(0, 0, At(150), At(26));
+        reset.Bounds = new(width - At(170), 0, At(164), At(30));
+        jackpots.Bounds = new(0, At(32), width, At(40));
+        list.Bounds = new(0, At(78), width, Math.Max(1, height - At(78 + 66)));
+        note.Bounds = new(0, height - At(60), width, At(38));
+        packs.Bounds = new(0, height - At(21), width, At(21));
+        arranging = false;
+    }
+
+    protected override void OnResize(EventArgs e)
+    {
+        base.OnResize(e);
+        list?.Invalidate(); // Its rows are drawn from the right edge.
     }
 
     /// Fresh from the filter as it is now.
     public void Fill()
     {
+        ShowDrops(-1);
         filling = true;
         jackpots.Checked = filter.LoudJackpots;
         filling = false;
+        (reset.Text, reset.Enabled) = before is null ? ("Return all to default", !filter.Chosen.IsDefault) : ("Undo", true);
         int top = list.TopIndex;
         list.ItemHeight = Math.Clamp(LogicalToDeviceUnits(44), 1, 255);
         list.BeginUpdate();
@@ -98,15 +149,45 @@ class SoundsPanel : Panel
                 if (known.Count == 0) continue;
                 (name, note) = (known[0], string.Join(", ", known.Skip(1).Take(4)));
             }
+            // Only for currency: the others have hundreds of bases, or say it all by themselves.
+            var drops = look.Group != Sounds.Looks[0].Group ? null : sample.Items.Distinct().GroupBy(n => sample.Kinds[n])
+                .Select(g => (g.Key, g.OrderByDescending(n => prices.Items.TryGetValue(n, out var price) ? price[0] : -1).ThenBy(n => n).ToList()))
+                .OrderBy(g => Array.IndexOf(LootFilter.KindOrder, g.Key)).ToList();
             if (look.Group != group) yield return group = look.Group;
-            yield return new Row(look.Id, name, note, sample);
+            yield return new Row(look.Id, name, note, sample, drops);
         }
     }
+
+    /// Opens the list of what drops with that row's look, or closes it for -1.
+    public void ShowDrops(int index)
+    {
+        soon.Stop();
+        over = index;
+        drops?.Dispose();
+        drops = null;
+        if (index < 0 || index >= list.Items.Count || list.Items[index] is not Row { Drops: { } all } || !Visible || FindForm() is not { } window) return;
+        drops = new DropList(all, DeviceDpi / 96f, list.RectangleToScreen(list.GetItemRectangle(index)), window);
+    }
+
+    /// For tests: the list for a row, and how many rows there are.
+    public DropList? Drops => drops;
+    public int RowCount => list.Items.Count;
 
     // ---- What a click does.
 
     private Rectangle SoundArea(Rectangle row) => new(row.Right - LogicalToDeviceUnits(164), row.Y + LogicalToDeviceUnits(8), LogicalToDeviceUnits(158), row.Height - LogicalToDeviceUnits(16));
     private Rectangle PlayArea(Rectangle row) => new(SoundArea(row).X - LogicalToDeviceUnits(30), row.Y, LogicalToDeviceUnits(28), row.Height);
+
+    /// The arrow at the end of a sound of the player's own, which goes back to the filter's.
+    private Rectangle ResetArea(Rectangle row) => SoundArea(row) is var box ? new(box.Right - LogicalToDeviceUnits(30), box.Y, LogicalToDeviceUnits(30), box.Height) : default;
+
+    /// For tests: a click on that arrow.
+    public void PressReset(string look)
+    {
+        int index = list.Items.Cast<object>().ToList().FindIndex(i => i is Row row && row.Id == look);
+        var area = ResetArea(list.GetItemRectangle(index));
+        Press(index, new(area.X + area.Width / 2, area.Y + area.Height / 2));
+    }
 
     private void Press(int index, Point at)
     {
@@ -114,10 +195,11 @@ class SoundsPanel : Panel
         var area = list.GetItemRectangle(index);
         var now = filter.SoundOf(row.Id);
         if (now is not null && PlayArea(area).Contains(at)) { Play(now); return; }
+        if (now is not null && ResetArea(area).Contains(at)) { Sounds.Stop(); Set(row.Id, null); return; }
         if (!SoundArea(area).Contains(at)) return;
         menu.Items.Clear();
         menu.Items.Add("Choose a file…", null, (_, _) => Choose(row.Id));
-        if (now is not null) menu.Items.Add("The filter's own sound", null, (_, _) => Set(row.Id, null));
+        if (now is not null) menu.Items.Add("Return to default", null, (_, _) => Set(row.Id, null));
         var used = Sounds.Looks.Select(l => filter.SoundOf(l.Id)).OfType<string>().Where(u => u != now).Distinct().Order().ToList();
         if (used.Count > 0) menu.Items.Add(new ToolStripSeparator());
         foreach (var sound in used) menu.Items.Add(Sounds.Name(sound), null, (_, _) => Set(row.Id, sound));
@@ -125,8 +207,19 @@ class SoundsPanel : Panel
         menu.Show(list, new Point(SoundArea(area).X, SoundArea(area).Bottom));
     }
 
+    /// Everything here as the filters come, or back to how it was right after that.
+    public void Reset()
+    {
+        Sounds.Stop();
+        var to = before ?? new();
+        before = before is null ? filter.Chosen : null;
+        filter.Chosen = to;
+        Saved();
+    }
+
     private void Set(string look, string? sound)
     {
+        before = null;
         filter.SetSound(look, sound);
         Saved();
     }
@@ -156,13 +249,15 @@ class SoundsPanel : Panel
         Fill();
         if (!filter.IsOn) return;
         if (filter.Failed) Say(filter.Status, Warning);
-        else Say("Saved. Type /reloaditemfilter in the game's chat to hear it.", Gold);
+        else Say("Saved. Type /reloaditemfilter in the game's chat to load it.", Gold);
     }
 
     protected override void OnVisibleChanged(EventArgs e)
     {
         base.OnVisibleChanged(e);
-        if (!Visible) Sounds.Stop();
+        if (Visible) return;
+        Sounds.Stop();
+        ShowDrops(-1);
     }
 
     // ---- What a row looks like.
@@ -170,7 +265,7 @@ class SoundsPanel : Panel
     private void DrawHeading(Graphics g, Rectangle area, string text)
     {
         using (var back = new SolidBrush(Back)) g.FillRectangle(back, area);
-        using var font = new Font("Segoe UI Semibold", 10.5f);
+        using var font = new Font("Segoe UI Semibold", 14 * LogicalToDeviceUnits(100) / 100f, GraphicsUnit.Pixel);
         TextRenderer.DrawText(g, text, font, area, Gold, TextFormatFlags.Bottom | Flags);
     }
 
@@ -201,9 +296,14 @@ class SoundsPanel : Panel
         var box = SoundArea(area);
         using (var fill = new SolidBrush(Raised)) g.FillRectangle(fill, box);
         using (var edge = new Pen(sound is null ? Color.FromArgb(120, Line) : Line)) g.DrawRectangle(edge, box);
-        TextRenderer.DrawText(g, sound is null ? "Filter's sound" : Sounds.Name(sound), Font, Rectangle.Inflate(box, -(int)(8 * k), 0), sound is null ? Dim : Gold,
+        TextRenderer.DrawText(g, sound is null ? "Filter's sound" : Sounds.Name(sound), Font, Rectangle.FromLTRB(box.X + (int)(8 * k), box.Y, sound is null ? box.Right - (int)(8 * k) : ResetArea(area).X, box.Bottom), sound is null ? Dim : Gold,
             TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | Flags);
         if (sound is null) return;
+        // An arrow that turns back.
+        var place = ResetArea(area);
+        float cx = place.X + place.Width / 2f, cy = middle, r = 5.5f * k;
+        using (var turn = new Pen(Soft, 1.6f * k)) g.DrawArc(turn, cx - r, cy - r, 2 * r, 2 * r, 200, 290);
+        using (var tip = new SolidBrush(Soft)) g.FillPolygon(tip, [new(cx - r - 3.2f * k, cy - 5.5f * k), new(cx - r - 1.2f * k, cy + 1.2f * k), new PointF(cx - r + 4.6f * k, cy - 2.6f * k)]);
         float x = PlayArea(area).X + 9 * k;
         using var play = new SolidBrush(Gold);
         g.FillPolygon(play, [new(x, middle - 6 * k), new(x + 10 * k, middle), new PointF(x, middle + 6 * k)]);
@@ -253,7 +353,7 @@ class SoundsPanel : Panel
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) menu.Dispose();
+        if (disposing) { menu.Dispose(); soon.Dispose(); hint.Dispose(); drops?.Dispose(); }
         base.Dispose(disposing);
     }
 

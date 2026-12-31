@@ -2,6 +2,13 @@
 
 PoETool shows this list in its settings window. One short line for each change.
 
+## 0.1.16 (December 31)
+- Fixed: the PoETool window was cut off if Windows display scaling was above 100%.
+- The PoETool window can be resized.
+- Configure filter: hover over a currency tier to see everything in it.
+- Configure filter: return one sound, or all of them, to default.
+- Settings: removed the login option for bigger searches. The price check asks when it's needed.
+
 ## 0.1.15 (December 31)
 - Loot filters: pick your own sound for each tier of drops, under "Configure filter" in the settings.
 - Loot filters: bases that could be a very valuable unique, like Utility Belt, can optionally look and sound like the best drops.

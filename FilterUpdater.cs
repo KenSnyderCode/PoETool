@@ -51,6 +51,24 @@ class FilterUpdater(Settings settings)
         if (IsOn) Write();
     }
 
+    /// All that can be chosen about how drops sound and look, to keep it for later or to put it back; new() is how the filters come.
+    public record Choices(Dictionary<string, string> Sounds, bool LoudJackpots)
+    {
+        public Choices() : this([], false) { }
+        public bool IsDefault => Sounds.Count == 0 && !LoudJackpots;
+    }
+
+    public Choices Chosen
+    {
+        get => new(new(settings.Sounds), settings.LoudJackpots);
+        set
+        {
+            (settings.Sounds, settings.LoudJackpots) = (new(value.Sounds), value.LoudJackpots);
+            settings.Save();
+            if (IsOn) Write();
+        }
+    }
+
     public bool LoudJackpots
     {
         get => settings.LoudJackpots;
