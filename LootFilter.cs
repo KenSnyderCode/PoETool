@@ -5,7 +5,7 @@ namespace PoETool;
 
 /// What drops are worth, in Exalted Orbs, and which normal bases are valuable from which item level, from data/prices.json (made by tools/build_prices.py).
 record Prices(string League, DateTimeOffset Date, double Divine, Dictionary<string, double[]> Items, Dictionary<string, JsonElement[][]> Uniques,
-    Dictionary<string, string[]>? Bases = null)
+    Dictionary<string, string[]>? Bases = null, Dictionary<string, Dictionary<string, double[]>>? Tablets = null)
 {
     public static Prices Parse(string json) => JsonSerializer.Deserialize<Prices>(json, new JsonSerializerOptions { PropertyNameCaseInsensitive = true })
         is { Items.Count: > 0, Uniques.Count: > 0 } prices ? prices : throw new JsonException("No prices in the file.");
@@ -83,6 +83,7 @@ static partial class LootFilter
         if (lines.Count != length) throw new InvalidDataException("The new loot filter did not pass its check, so the last one stays.");
         foreach (var (at, blocks) in stacks.OrderByDescending(s => s.At)) lines.InsertRange(at, blocks);
         HideGems(lines, cheapGems);
+        SortTablets(lines, prices.Tablets ?? [], steps, moves);
         SortSplinters(lines, loudest, prices, steps, moves);
         if (verisium) SortVerisium(lines, looks, each![0], steps, moves);
         Check(source, lines);
@@ -285,6 +286,36 @@ static partial class LootFilter
         yield return "\tBaseType == " + string.Join(" ", items.Order(StringComparer.Ordinal).Select(i => $"\"{i}\""));
         foreach (var line in block.Skip(1).Where(l => !l.TrimStart().StartsWith("StackSize ") && !l.TrimStart().StartsWith("BaseType "))) yield return line;
         yield return "";
+    }
+
+    private const string Fragments = "fragments->generic";
+
+    /// A tablet's price depends on its rarity, which the lists of the filter don't look at, so tablets get blocks of their own
+    /// before those. The filter can't tell good modifiers from bad ones, so even the cheapest are shown, without a sound.
+    /// Without a price they stay where NeverSink has them.
+    private static void SortTablets(List<string> lines, Dictionary<string, Dictionary<string, double[]>> tablets, double[] steps, List<Move> moves)
+    {
+        int at = lines.FindIndex(l => l.Contains($"$type->{Fragments} "));
+        if (at < 0) return;
+        var known = lines.SelectMany(l => Quoted().Matches(l)).Select(m => m.Groups[1].Value).ToHashSet();
+        string[] looks = ["s", "a", "b", "c", "e"];
+        var priced = tablets.Where(t => known.Contains(t.Key)).SelectMany(t => t.Value.Select(r => (Name: t.Key, Rarity: r.Key, Price: r.Value[0], Listed: r.Value[1])))
+            .Where(t => t.Listed >= FewListings && t.Rarity is "Normal" or "Magic" or "Rare")
+            .Select(t => (t.Name, t.Rarity, t.Price, Step: Array.FindIndex(steps, 0, 4, s => t.Price >= s) is var step && step < 0 ? 4 : step));
+        var blocks = new List<string>();
+        foreach (var some in priced.GroupBy(t => (t.Step, t.Rarity)).OrderBy(g => g.Key))
+        {
+            // Switched off where NeverSink has nothing for it.
+            int from = lines.FindIndex(l => l.TrimStart('#').StartsWith("Show ") && l.Contains($"$type->{Fragments} $tier->{looks[some.Key.Step]} ") && !l.Contains(" stack"));
+            if (from < 0) continue;
+            blocks.Add($"Show # $type->{Fragments}->tablets $tier->{looks[some.Key.Step]} {some.Key.Rarity.ToLowerInvariant()}");
+            blocks.Add($"\tRarity {some.Key.Rarity}");
+            blocks.Add("\tBaseType == " + string.Join(" ", some.Select(t => t.Name).Order(StringComparer.Ordinal).Select(n => $"\"{n}\"")));
+            blocks.AddRange(lines.Skip(from + 1).Select(l => l.TrimStart('#')).TakeWhile(l => l.StartsWith('\t')).Where(l => LookLine().IsMatch(l)));
+            blocks.Add("");
+            moves.AddRange(some.Select(t => new Move($"{t.Name}, {t.Rarity}", Fragments + "->tablets", "NeverSink's", looks[t.Step], t.Price)));
+        }
+        lines.InsertRange(at, blocks);
     }
 
     private const string Verisium = "Verisium";

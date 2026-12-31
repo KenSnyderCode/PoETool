@@ -24,7 +24,7 @@ installation beside the real one.
 - See the Craft of Exile link for a copied item: `PoETool.exe --craft item.txt link.txt`
 - See what the update check finds, without installing it: `PoETool.exe --update out.txt`. A copy built with `run.cmd`
   never offers updates
-- New version: raise `<Version>` in `PoETool.csproj`, run `tools\make_zip.cmd`, and publish `bin\PoETool.zip` as a GitHub
+- New version: raise `<Version>` in `PoETool.csproj`, add a few short lines to `CHANGELOG.md` (the settings window shows them), run `tools\make_zip.cmd`, and publish `bin\PoETool.zip` as a GitHub
   release with the tag `v` and that number. That is what offers it to everyone
 - Check copied item texts: `PoETool.exe --items folder report.txt`
 - Check every tier is recognised: `PoETool.exe --selftest report.txt`

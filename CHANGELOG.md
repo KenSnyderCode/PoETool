@@ -1,0 +1,63 @@
+# What's new
+
+PoETool shows this list in its settings window. One short line for each change.
+
+## 0.1.14 (December 31)
+- Loot filters: tablets are sorted by price, separately for normal, magic and rare ones.
+- Settings: "What's new" shows what changed in each version.
+
+## 0.1.13 (December 31)
+- Currency prices: press Alt+M or use the button beside the Currency Exchange. Shows the price and 7-day change of every major currency.
+- Add or remove anything the exchange trades, and pin the list to keep it open.
+
+## 0.1.12 (December 30)
+- Waystone tab: a button that highlights corrupted waystones.
+
+## 0.1.11 (December 30)
+- Price check: drag it anywhere, pin it, and open several to compare items.
+- Price check: hover an underlined word to see what it means.
+- Fixed: stash search buttons didn't work if Ctrl+F was one of your PoETool hotkeys.
+
+## 0.1.10 (December 30)
+- Stash search buttons should no longer take the game out of windowed fullscreen.
+
+## 0.1.9 (December 29)
+- Price check: sign in to the trade site for bigger searches, if you want to.
+
+## 0.1.8 (December 29)
+- Fixed: "Query is too complex" in the price check.
+- Price check: pick whether an item may be corrupted.
+- Loot filters: cheap lineage gems can be hidden too.
+
+## 0.1.7 (December 29)
+- Rituals: a list of what you deferred and what it's worth.
+- Rituals: a question mark on omens that look the same but could be valuable.
+
+## 0.1.6 (December 29)
+- Runeshape prices are written on the cards, bolder when they're worth more.
+- Fixed: some ritual and runeshape rewards were missed.
+
+## 0.1.5 (December 29)
+- Prices on runeshape combinations at expeditions.
+- A button to check for updates.
+
+## 0.1.4 (December 29)
+- Prices on ritual rewards, with a slider for what to highlight.
+- Fixed: Ctrl+D no longer moves your character if you play with WASD.
+
+## 0.1.3 (December 29)
+- The search list also works in shops.
+- Fixed: the waystone tab buttons disappeared after a click.
+
+## 0.1.2 (December 29)
+- Stash search: click common searches instead of writing regex.
+- Price check: travel to a seller's hideout with one click, if you turn it on.
+- Price check: click a number to change it.
+
+## 0.1.1 (December 28)
+- Price check: point at an offer to see the whole item.
+- Price check: works on tablets, waystones, wombgifts and trial keys.
+- Loot filters: a stack counts for what all of it is worth.
+
+## 0.1.0 (December 28)
+- The first beta: modifier rarity on Alt, price checks, Craft of Exile and live loot filters.

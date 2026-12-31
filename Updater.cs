@@ -10,6 +10,7 @@ namespace PoETool;
 class Updater
 {
     private const string Latest = "https://api.github.com/repos/KenSnyderCode/PoETool/releases/latest", Asset = "PoETool.zip";
+    private const string ChangesPage = "https://raw.githubusercontent.com/KenSnyderCode/PoETool/";
     private static readonly TimeSpan Often = TimeSpan.FromHours(20);
     private static readonly string Folder = Path.Combine(Installation.Home, "update");
 
@@ -21,6 +22,8 @@ class Updater
     /// Null when this is the newest.
     public Version? Newer { get; private set; }
     public bool Busy { get; private set; }
+    /// What changed up to the newer version; null when there is none, or when that could not be read.
+    public List<Changes.Entry>? NewerChanges { get; private set; }
 
     /// Only for a copy that was set up the normal way: one built from the code is updated by building it.
     public async Task CheckDaily()
@@ -39,6 +42,8 @@ class Updater
         var file = release.RootElement.GetProperty("assets").EnumerateArray().First(a => a.GetProperty("name").GetString() == Asset);
         link = file.GetProperty("browser_download_url").GetString()!;
         hash = file.GetProperty("digest").GetString()!;
+        try { NewerChanges = Changes.Read(await http.GetStringAsync($"{ChangesPage}{release.RootElement.GetProperty("tag_name").GetString()}/CHANGELOG.md")); }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException) { } // The update works without.
         Newer = Short(version);
     }
 

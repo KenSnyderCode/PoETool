@@ -112,6 +112,11 @@ static class Program
             try { updater.Check().GetAwaiter().GetResult(); } catch (HttpRequestException) { }
             using var window = new SettingsWindow(hotkeys, settings, filters, updater, new TradeBrowser(), font) { Hidden = true };
             Photograph(window, shot);
+            // The same with the list of changes.
+            window.ShowChanges(true);
+            Photograph(window, Path.ChangeExtension(shot, ".changes.png"));
+            window.ShowChanges(false);
+            Photograph(window, Path.ChangeExtension(shot, ".after.png"));
             return 0;
         }
 
@@ -124,6 +129,7 @@ static class Program
             {
                 updater.Check().GetAwaiter().GetResult();
                 log.Add($"newer: {updater.Newer?.ToString() ?? "none"}");
+                log.Add($"changes: {(updater.NewerChanges is { } c ? string.Join(", ", c.Select(v => v.Version)) : "none")}");
                 if (updater.Newer is not null) log.Add(updater.Download().GetAwaiter().GetResult());
             }
             catch (Exception e) { log.Add($"WRONG {e.GetType().Name}: {e.Message}"); }
@@ -174,7 +180,8 @@ static class Program
     private static void Photograph(DarkWindow window, string path)
     {
         window.Show();
-        Application.DoEvents();
+        // Its parts draw themselves one after another.
+        for (int i = 0; i < 20; i++) { Application.DoEvents(); Thread.Sleep(10); }
         using var image = new Bitmap(window.Width, window.Height);
         using (var g = Graphics.FromImage(image))
         {

@@ -67,16 +67,24 @@ def main():
                     [line["name"], float(f"{line['primaryValue'] * rate:.4g}"), line.get("listingCount") or 0])
         time.sleep(0.5)
 
+    # The same tablet is worth something else as a normal, magic or rare one, whatever its modifiers.
+    tablets = {}
+    data = get("stash/current/item/overview", league=league, type="PrecursorTablets")
+    rate = data["core"]["rates"]["exalted"]
+    for line in data["lines"]:
+        if line.get("primaryValue") and line.get("baseType") and line.get("variant") in ("Normal", "Magic", "Rare"):
+            tablets.setdefault(line["baseType"], {})[line["variant"]] = [float(f"{line['primaryValue'] * rate:.4g}"), line.get("listingCount") or 0]
+
     bases = json.loads((OUT.parent / "bases.json").read_text(encoding="utf-8"))
     # A half-empty answer must not replace a good file.
     if len(items) < 300 or len(uniques) < 200:
         sys.exit(f"Too few prices: {len(items)} items, {len(uniques)} unique bases. Kept the old file.")
     text = json.dumps({"league": league, "date": now.isoformat(timespec="seconds"), "divine": round(divine, 1),
                        "bases": {k: v for k, v in bases.items() if k != "about"},
-                       "items": dict(sorted(items.items())), "uniques": dict(sorted(uniques.items()))},
+                       "items": dict(sorted(items.items())), "uniques": dict(sorted(uniques.items())), "tablets": dict(sorted(tablets.items()))},
                       ensure_ascii=False, separators=(",", ":"))
     OUT.write_text(text, encoding="utf-8")
-    print(f"{league}: {len(items)} items, {len(uniques)} unique bases, 1 divine = {divine:.0f} exalted")
+    print(f"{league}: {len(items)} items, {len(uniques)} unique bases, {len(tablets)} tablets, 1 divine = {divine:.0f} exalted")
 
 
 main()

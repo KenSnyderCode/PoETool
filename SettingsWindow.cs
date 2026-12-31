@@ -16,6 +16,10 @@ class SettingsWindow : DarkWindow
     private readonly Updater updater;
     private readonly System.Windows.Forms.Label version;
     private readonly Button update;
+    private readonly LinkLabel news;
+    /// The versions and what changed in them, beside the rest once they are wanted.
+    private readonly ChangesBox changes;
+    private readonly System.Windows.Forms.Label changesTitle;
     private readonly Button get;
     private readonly System.Windows.Forms.Label filterHint;
     /// The one that waits for new keys.
@@ -101,8 +105,17 @@ class SettingsWindow : DarkWindow
         keep.CheckedChanged += (_, _) => { settings.KeepReads = keep.Checked; settings.Save(); };
 
         AddLine(24, 466 + more, 392);
-        version = AddText("", 24, 477 + more, 226, 36, Dim);
-        version.TextAlign = ContentAlignment.MiddleLeft;
+        version = AddText("", 24, 474 + more, 228, 21, Dim);
+        news = new LinkLabel
+        {
+            Bounds = new Rectangle(26, 495 + more, 226, 21), LinkColor = Gold, ActiveLinkColor = Soft, VisitedLinkColor = Gold, LinkBehavior = LinkBehavior.HoverUnderline,
+        };
+        Controls.Add(news);
+        news.LinkClicked += (_, _) => ShowChanges(!changes!.Visible);
+        changesTitle = AddTitle("What's new", 464, 18, 350);
+        changes = new ChangesBox { Bounds = new Rectangle(466, 64, 360, 584 + more - 64 - 22), BackColor = Back };
+        Controls.Add(changes);
+        (changesTitle.Visible, changes.Visible) = (false, false);
         update = AddButton("", 256, 477 + more, 160, 36);
         update.Click += (_, _) => { if (updater.Newer is null) CheckForUpdate(); else UpdatePressed?.Invoke(); };
 
@@ -128,10 +141,27 @@ class SettingsWindow : DarkWindow
         Bounds = new(Left, screen.Top, Width + SystemInformation.VerticalScrollBarWidth, screen.Height);
     }
 
+    /// Makes the window wider for the list of changes, or as it was.
+    public void ShowChanges(bool show)
+    {
+        if (show == changes.Visible) return;
+        int room = changes.Right + LogicalToDeviceUnits(14) - LogicalToDeviceUnits(440);
+        if (show) FillChanges();
+        ClientSize = new(ClientSize.Width + (show ? room : -room), ClientSize.Height);
+        (changesTitle.Visible, changes.Visible) = (show, show);
+        news.Text = show ? "Hide what's new" : "What's new";
+        var screen = Screen.FromControl(this).WorkingArea;
+        if (!Hidden && show && Right > screen.Right) Left = Math.Max(screen.Left, screen.Right - Width);
+    }
+
+    private void FillChanges() => changes.Show([.. (updater.NewerChanges ?? Changes.Own()).Where(c => c.Version <= (updater.Newer ?? Updater.Current))], Updater.Current, Gold, Soft, Dim);
+
     /// `result` is what a check found when there is nothing newer.
     public void ShowUpdate(string result = "")
     {
         (version.Text, version.ForeColor) = updater.Newer is { } newer ? ($"{newer} is ready (you have {Updater.Current})", Soft) : ($"Version {Updater.Current}{result}", Dim);
+        news.Text = changes.Visible ? "Hide what's new" : "What's new";
+        if (changes.Visible) FillChanges();
         update.ForeColor = updater.Newer is null ? Soft : Gold;
         (update.Text, update.Enabled) = updater.Busy ? ("Updating…", false) : (updater.Newer is null ? "Check for updates" : "Update", true);
     }
