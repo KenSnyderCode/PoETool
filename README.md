@@ -27,6 +27,9 @@ A `*` means I had to borrow the weight from another item type.
 
 Pick the mods you care about, change the numbers if you want, hit Search. Currency and uniques show their poe.ninja price
 right away. You can also turn on one-click travel to the seller's hideout in the settings.
+Totals let you search for what matters instead of one exact mod: all resistances, all attributes, added damage to attacks or
+damage as extra, whatever type it is.
+
 Drag the panel by the item's name to move it. Click its pin to keep it open, so you can check another item and compare them.
 Hover an underlined word to see what it means.
 
@@ -60,6 +63,11 @@ Click the search box in your stash or a shop and you get a list of common search
 The waystone tab gets buttons for rarity, pack size, corrupted and so on.
 
 You can change the hotkeys and turn most of this off in the settings (double-click the tray icon).
+
+## Privacy
+
+PoETool doesn't collect anything about you. It downloads a price file from GitHub about once a day, and GitHub shows me how many
+times that file was downloaded, not by whom. That's how I know roughly how many people use it.
 
 ## Who made this
 

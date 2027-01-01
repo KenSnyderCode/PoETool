@@ -19,6 +19,11 @@ static class PriceTest
                 File.WriteAllText(searches, Searches(Data(), texts));
                 return 0;
 
+            // PoETool --sums folder out.txt: the totals of PoETool's own that each copied text gets, and what they ask the trade site for.
+            case ["--sums", var copied, var totals]:
+                File.WriteAllLines(totals, SumTest(Data(), copied));
+                return 0;
+
             // PoETool --spot folder out.txt: finds the item of every copied text (*.item) in the picture of the same name.
             case ["--spot", var folder, var report]:
                 var data = Data();
@@ -702,6 +707,7 @@ static class PriceTest
         view.Explain(keywords);
         File.WriteAllLines(Path.Combine(folder, "keywords.txt"), view.Explained);
         File.WriteAllLines(Path.Combine(folder, "bare.txt"), view.BareLines);
+        File.WriteAllLines(Path.Combine(folder, "rows.txt"), view.RowTexts);
         view.OpenWanted += link => File.WriteAllText(Path.Combine(folder, "link.txt"), link);
         int number = 0;
         void Save(string name)
@@ -1061,6 +1067,30 @@ static class PriceTest
         while (sent.Count < 200) { now += limit.Wait(); limit.Sent(); sent.Add(now); }
         int Most(int within) => sent.Max(s => sent.Count(o => o >= s && (o - s).TotalSeconds <= within));
         lines.Add($"{(Most(10) <= 5 && Most(60) <= 15 ? "ok" : "WRONG")}  200 in a row: at most {Most(10)} in 10 s and {Most(60)} in 60 s");
+        return lines;
+    }
+
+    private static List<string> SumTest(TradeData data, string folder)
+    {
+        var lines = new List<string>();
+        void Check(string what, bool right) => lines.Add((right ? "ok     " : "WRONG  ") + what);
+        foreach (var sum in FilterSums.Ours)
+            Check($"the site knows all of \"{sum.Text}\"{string.Concat(sum.Parts.Where(p => data.ByRef(p.Ref, "explicit", "Ring") is null).Select(p => ", not " + p.Ref))}",
+                sum.Parts.All(p => data.ByRef(p.Ref, "explicit", "Ring") is not null) && sum.Of.All(o => sum.Parts.Any(p => p.Ref == o)));
+        foreach (var path in Directory.GetFiles(folder, "*.txt").Order())
+        {
+            TradeItem item;
+            try { item = TradeItem.Parse(File.ReadAllText(path), data); } catch (FormatException) { continue; }
+            foreach (var tab in TradePreset.For(item, data))
+                foreach (var f in tab.Filters.Where(f => f.Below))
+                {
+                    foreach (var other in tab.Filters) other.On = other == f;
+                    var asked = tab.Request()["query"]!["stats"]!.AsArray().Last()!;
+                    var (has, cheap) = (new Listing { Amount = 1, Currency = "exalted", Seller = "", Since = default, Item = item }.ValueFor(f), tab.Request(cheap: true)["query"]!["stats"]!.AsArray().Last()!);
+                    Check($"{Path.GetFileName(path)} {item.Category}, {tab.Name}: {(f.Hidden ? "(more) " : "")}{f.Text} [{f.Min}] from {string.Join(" + ", f.Sources.Select(s => s.Line.Line))}", has is { } h && Math.Abs(h - f.Value) <= 1 && f.Min <= f.Value && f.Min > 0);
+                    lines.Add("       " + asked.ToJsonString() + (System.Text.Json.Nodes.JsonNode.DeepEquals(asked, cheap) ? "" : "\n       without a login: " + cheap["type"] + " " + cheap["value"]!.ToJsonString()));
+                }
+        }
         return lines;
     }
 

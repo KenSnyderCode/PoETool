@@ -11,6 +11,7 @@ class FilterMaker(TradeItem item, TradeData data, double range)
 
     public List<TradeFilter> Exact()
     {
+        if (item.IsGem) return [];
         if (item.IsUnique) return stats.Where(s => s.Kind == "implicit" && s.Stat.Ids.ContainsKey(s.Kind)).Select(s => { var f = Make(s); f.On = true; return f; }).ToList();
         if (item.IsTablet) stats.RemoveAll(HasUses);
         var kinds = new HashSet<string> { "pseudo", "fractured", "desecrated", "crafted", "enchant", "skill" };
@@ -88,6 +89,7 @@ class FilterMaker(TradeItem item, TradeData data, double range)
         AddEither(mustBeFractured: false);
         AddUnrevealed();
         Split();
+        AddSums();
         return filters;
     }
 
@@ -297,6 +299,8 @@ class FilterMaker(TradeItem item, TradeData data, double range)
             if (sources.Count == 0 || total.Parts.Any(p => p.Needed && !sources.Any(s => s.Line.Stat.Ref == p.Ref))) continue;
             var f = Make(new(data.Pseudo(total.Name), "pseudo", sources), total.On);
             f.Counts = total.Parts.ToDictionary(p => p.Ref, p => p.Times);
+            // Else nobody knows where the number comes from.
+            if (total.Parts.Any(p => p.Needed) && sources.Any(x => !total.Parts.First(p => p.Ref == x.Line.Stat.Ref).Needed)) f.With = total.Name.EndsWith("Life") ? ", with Strength" : ", with Intelligence";
             if (total.Name == "#% total to Chaos Resistance") f.Hidden |= !(f.On = !(sources is [{ Mod.Kind: "rune" }]));
             if (total.Name == "#% increased Movement Speed") f.On = sources is not [{ Mod.Kind: "implicit" }];
             filters.Add(f);
@@ -340,6 +344,50 @@ class FilterMaker(TradeItem item, TradeData data, double range)
                 every.Text = Fill("#% total to all Elemental Resistances", every.Value, Decimals.None);
             }
         }
+    }
+
+    /// Totals over what most players would take instead just as well: see FilterSums.
+    private void AddSums()
+    {
+        if (item.IsUnique) return;
+        var all = item.Totals().SelectMany(t => t.Sources).ToList();
+        var sums = new List<TradeFilter>();
+        void Add(FilterSums.Sum sum)
+        {
+            if (sum.NotOnWeapons && TradeItem.Weapons.Contains(item.Category)) return;
+            var has = all.Where(s => s.Part is not null && sum.Parts.Any(p => p.Ref == s.Line.Stat.Ref)).ToList();
+            if (sum.All ? !sum.Of.All(r => has.Any(s => s.Line.Stat.Ref == r)) : !has.Any(s => sum.Of.Contains(s.Line.Stat.Ref))) return;
+            var times = sum.Parts.ToDictionary(p => p.Ref, p => p.Times);
+            var total = has.Select(s => s.Part!.Value * times[s.Line.Stat.Ref]).Aggregate((a, b) => a + b);
+            if (total.Value <= 0) return;
+            var f = new TradeFilter { Ids = [], Text = "", Kind = "pseudo", Sources = has, Counts = times, Extra = true, Below = true, Hidden = !sum.Alike && has.Count == 1 };
+            if (sum.Site is { } site) f.Ids = data.Pseudo(site).Ids["pseudo"];
+            else
+            {
+                // Fractured ones and implicits are apart to the site; the rest only matters when this item has it that way.
+                f.Sum = [];
+                foreach (var (name, count) in sum.Parts)
+                {
+                    var kinds = new[] { "explicit", "fractured", "implicit" }.Concat(has.Where(s => s.Line.Stat.Ref == name && s.Mod.Kind is "rune" or "enchant").Select(s => s.Mod.Kind)).Distinct();
+                    foreach (var kind in kinds)
+                        foreach (var id in data.ByRef(name, kind, item.Category)?.Ids[kind] ?? []) f.Sum[id] = count;
+                }
+                if (f.Sum.Count < 2) return;
+                f.Ids = [.. f.Sum.Keys];
+            }
+            Limit(f, total, 1, range, Decimals.None);
+            f.Text = sum.Text.Replace("#", f.Value.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture));
+            sums.Add(f);
+        }
+        Add(new("+# total to Attributes, any", [.. Attributes.Select(a => (a.Ref, (double)a.Which.Length))], [.. Attributes.Select(a => a.Ref)], Alike: true) { Site = "+# total to Attributes" });
+        // With chaos resistance; without it, it would be the total of the elements again.
+        if (all.Any(s => Resistances.Any(r => r.Ref == s.Line.Stat.Ref && r.Elements != "")))
+            Add(new("+#% total Resistance, with Chaos", [.. Resistances.Select(r => (r.Ref, r.Elements.Length + (r.Chaos ? 1.0 : 0)))], [.. Resistances.Where(r => r.Chaos).Select(r => r.Ref)], Alike: true) { Site = "#% total Resistance" });
+        foreach (var sum in FilterSums.Ours) Add(sum);
+
+        // With the other totals, before what is only there on request.
+        int at = filters.FindLastIndex(f => f.Kind == "pseudo" && !f.Hidden) + 1;
+        filters.InsertRange(at, sums);
     }
 
     // ---- Armour and weapons: as they would be with 20% quality.

@@ -40,6 +40,7 @@ partial class TradeItem
 
     /// Listed with the crossbows, but nothing like one.
     public const string Cannon = "Trarthan Cannon";
+    public const string GemKind = "Gem";
     /// What the trade data calls the category of wombgifts.
     private const string WombgiftKind = "BrequelFruit";
     /// And of the keys to the two trials of ascendancy, tablets and waystones.
@@ -74,6 +75,13 @@ partial class TradeItem
     public bool IsWombgift => Category == WombgiftKind;
     /// Only which one it is and its area level count; how many trials there are follows from that.
     public bool IsTrialKey => Category == TrialKeyKind;
+    /// A skill or support gem: only which one it is, its level, quality and sockets count.
+    public bool IsGem => Category == GemKind;
+    /// For a gem whose name is two kinds of gems: which one it is, as the site calls it.
+    public string? GemSort;
+    public int GemLevel;
+    /// The lines at the top of a gem's tooltip, below its name.
+    public List<string> GemLines = [];
     public bool IsTablet => Category == TabletKind;
     public bool IsWaystone => Category == WaystoneKind;
     public bool IsModifiable => !Corrupted && !Mirrored && !Sanctified;
@@ -103,7 +111,8 @@ partial class TradeItem
         foreach (var line in copied.Replace("\u200b", "").ReplaceLineEndings("\n").Trim().Split('\n'))
             if (line == "--------") sections.Add([]); else sections[^1].Add(line.TrimEnd());
         sections.RemoveAll(s => s.Count == 0);
-        if (sections.Count == 0 || !sections[0][0].StartsWith("Item Class:")) throw new FormatException("That is not an item, or the game is not in English.");
+        // The game leaves the class out on some gems.
+        if (sections.Count == 0 || !sections[0][0].StartsWith("Item Class:") && sections[0][0] != "Rarity: Gem") throw new FormatException("That is not an item, or the game is not in English.");
         // "You cannot use this item. Its stats will be ignored" comes with a section break of its own.
         if (sections.Count > 1 && sections[0].Count == 3 && sections[0][2].StartsWith("You cannot use"))
         {
@@ -112,6 +121,7 @@ partial class TradeItem
         }
 
         var item = new TradeItem { Rarity = sections[0].FirstOrDefault(l => l.StartsWith("Rarity: "))?[8..] ?? "" };
+        if (item.Rarity == "Gem") return ReadGem(sections, data);
         // Whatever rarity the game gives those.
         if (sections[0].Any(l => data.Bases.GetValueOrDefault(l) is WombgiftKind or TrialKeyKind)) item.Rarity = "Normal";
         if (item.Rarity is not ("Normal" or "Magic" or "Rare" or "Unique")) throw new FormatException("There is no price for this kind of item yet.");
@@ -149,6 +159,22 @@ partial class TradeItem
                 item.ReadLines(new(line.EndsWith(" (enchant)") ? "enchant" : line.EndsWith(" (rune)") ? "rune" : "skill"), section, data);
             else foreach (var property in section) item.ReadProperty(property);
         }
+        return item;
+    }
+
+    private static TradeItem ReadGem(List<List<string>> sections, TradeData data)
+    {
+        var name = sections[0][^1].Trim();
+        // A new gem can be on sale before the trade data has it.
+        var kinds = data.Gems.GetValueOrDefault(name, "");
+        var item = new TradeItem { Rarity = "Gem", Category = GemKind, Name = name, Base = name, WrittenBase = name, Corrupted = sections.Any(s => s[0].Trim() is "Corrupted") };
+        if (kinds.Contains(' ')) item.GemSort = kinds.Split(' ').FirstOrDefault(k => k == "supportgem" == sections[0][0].Contains("Support"));
+        int needs = sections.FindLastIndex(s => s[0].StartsWith("Requires"));
+        item.GemLines = sections.Skip(1).Take(Math.Max(1, needs)).SelectMany(s => s).ToList();
+        // What it does, in a sentence or two.
+        if (sections.Skip(Math.Max(1, needs) + 1).FirstOrDefault(s => !s[0].Contains(": ")) is { } does) item.Rest.AddRange(does);
+        // The first of each is the gem's own; what is in its sockets can come after it.
+        foreach (var line in sections.Skip(1).SelectMany(s => s).Reverse()) item.ReadProperty(line);
         return item;
     }
 
@@ -222,6 +248,16 @@ partial class TradeItem
         {
             MapBonuses[number.Id] = First(value);
             Properties[number.Name] = line.Replace(" (augmented)", "");
+            return;
+        }
+        if (IsGem)
+        {
+            switch (line[..colon])
+            {
+                case "Level": GemLevel = (int)First(value); break;
+                case "Quality": Quality = (int)First(value); break;
+                case "Sockets": Sockets = value.Split([' ', '-'], StringSplitOptions.RemoveEmptyEntries).Length; break;
+            }
             return;
         }
         if (Shown.Contains(line[..colon])) Properties[line[..colon]] = line.Replace(" (augmented)", "");

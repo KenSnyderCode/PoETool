@@ -11,11 +11,14 @@ namespace PoETool;
 partial class PriceView : PanelView
 {
     private const float Narrowest = 600, RowHeight = 31, ListRow = 42;
+    private const int MostHidden = 6;
     private const int MostRows = 8, FewListed = 10;
     /// How far the diamonds and the boxes are from the sides of the tooltip.
     private const float TickIn = 91, ChipIn = 45;
+    /// How much of the frame with the name its ends take, with the pin.
+    private const float FrameEnd = 42;
 
-    private static readonly Color Tick = Rgb(0x75603a), On = Rgb(0x8f8fff), Off = Rgb(0x5d5d99), Unique = Rgb(0xe0813f), Better = Rgb(0x7fe07f), Worse = Rgb(0xff8a70);
+    private static readonly Color Tick = Rgb(0x75603a), On = Rgb(0x8f8fff), Off = Rgb(0x5d5d99), Unique = Rgb(0xe0813f), Gem = Rgb(0x1ba29b), Better = Rgb(0x7fe07f), Worse = Rgb(0xff8a70);
 
     private enum Stage { Ready, Busy, Done, Changed, Failed }
 
@@ -308,7 +311,7 @@ partial class PriceView : PanelView
         foreach (var f in tab.Filters.OrderBy(f => !f.Hidden ? 0 : f.Extra ? 1 : 2).ThenByDescending(f => f.On))
         {
             var keys = PropertyOf.TryGetValue(f.Ids[0], out var name) ? [name] : f.Kind is "property" or "empty" or "unrevealed" or "not" ? [] : f.Sources.Select(s => (object)s.Line).ToList();
-            if (keys.Count == 0 || (f.Kind == "pseudo" && keys.Count > 1)) continue;
+            if (keys.Count == 0 || f.Below || (f.Kind == "pseudo" && keys.Count > 1)) continue;
             bool Is(object key) => keys.Any(k => k is string a ? key is string b && a == b : ReferenceEquals(k, key));
             var mine = lines.Where(l => Is(l.Key)).ToList();
             if (mine.Count != keys.Count) continue;
@@ -326,6 +329,17 @@ partial class PriceView : PanelView
     /// For tests: the modifiers without a diamond of their own.
     public IEnumerable<string> BareLines => spot is null ? [] : item.Mods.SelectMany(m => m.Lines).Where(l => spot.Lines.ContainsKey(l) && !placed.Keys.Any(f => f.Sources.Any(s => ReferenceEquals(s.Line, l))))
         .Select(l => l.Line).Concat(item.Unknown.Select(u => "not known: " + u));
+
+    /// The filters under the item. Those of less interest come last, and only very many of them wait for a click.
+    private (List<TradeFilter> Here, List<TradeFilter> Hidden) Rows()
+    {
+        var here = tab.Filters.Where(f => !f.Hidden && !placed.ContainsKey(f)).ToList();
+        var hidden = tab.Filters.Where(f => f.Hidden && f.Kind != "not" && !placed.ContainsKey(f)).ToList();
+        return hidden.Count <= MostHidden ? ([.. here, .. hidden], []) : (here, hidden);
+    }
+
+    /// For tests: what those say.
+    public IEnumerable<string> RowTexts => Rows() is var (here, hidden) ? here.Select(f => f.Shown).Concat(hidden.Select(f => "(more) " + f.Shown)) : [];
 
     // ---- The picture.
 
@@ -345,13 +359,37 @@ partial class PriceView : PanelView
         var picture = new Bitmap((int)MathF.Ceiling(width * Scale), (int)MathF.Ceiling(height * Scale), PixelFormat.Format32bppPArgb);
         using (var g = Graphics.FromImage(picture))
         {
-            if (tooltip is not null) g.DrawImage(tooltip, new Rectangle((int)(tooltipLeft * Scale), 0, tooltip.Width, tooltip.Height));
+            DrawTooltip(g, picture.Width);
             Compose(g, time, rows);
         }
         var start = spot is not null ? new PointF(spot.Area.X - tooltipLeft * Scale, spot.Area.Y) : new(mouse.X - picture.Width / 2f, Game.Height * 0.25f);
         corner = Placed(start, picture.Size);
         shownRows = rows;
         return Framed(WithCard(picture, ref corner), ref corner);
+    }
+
+    /// A small one is made as wide as the strip: the ends of the frame with the name go outwards, and what is between is drawn out.
+    private void DrawTooltip(Graphics g, int wide)
+    {
+        if (tooltip is null) return;
+        int left = (int)(tooltipLeft * Scale), right = left + tooltip.Width, head = Math.Min(spot!.Head, tooltip.Height), end = Math.Min((int)(FrameEnd * Scale), tooltip.Width / 3);
+        if (left <= 0) { g.DrawImage(tooltip, new Rectangle(0, 0, tooltip.Width, tooltip.Height)); return; }
+        var before = g.Save();
+        g.InterpolationMode = InterpolationMode.NearestNeighbor;
+        g.PixelOffsetMode = PixelOffsetMode.Half;
+        void Part(int from, int count, int to, int until, int top, int bottom) => g.DrawImage(tooltip, new Rectangle(to, top, until - to, bottom - top), new Rectangle(from, top, count, bottom - top), GraphicsUnit.Pixel);
+        Part(0, tooltip.Width, left, right, head, tooltip.Height);
+        Part(end, tooltip.Width - 2 * end, left + end, right - end, 0, head);
+        Part(0, end, 0, end, 0, head);
+        Part(tooltip.Width - end, end, wide - end, wide, 0, head);
+        Part(end, 1, end, left + end, 0, head);
+        Part(tooltip.Width - end - 1, 1, right - end, wide - end, 0, head);
+        using (var back = new SolidBrush(Color.FromArgb(TooltipCleaner.Dark, 0, 0, 0)))
+        {
+            g.FillRectangle(back, 0, head, left, tooltip.Height - head);
+            g.FillRectangle(back, right, head, wide - right, tooltip.Height - head);
+        }
+        g.Restore(before);
     }
 
     private float Compose(Graphics g, double time, int rows)
@@ -368,7 +406,7 @@ partial class PriceView : PanelView
         if (spot is not null)
         {
             float edge = tooltipLeft + spot.Area.Width / Scale;
-            DrawPin(g, edge, 0, drawn: true);
+            DrawPin(g, width, 0, drawn: true);
             if (!IsChoosing) foreach (var (f, places) in placed)
             {
                 if (IsTogether(f)) { if (f == f.Together![0]) DrawTogether(g, f.Together, tooltipLeft, edge); }
@@ -379,14 +417,13 @@ partial class PriceView : PanelView
         {
             DrawPin(g, width, 6, drawn: false);
             y += 14;
-            foreach (var line in new[] { chosen is null ? item.Name : "", item.Base }.Where(t => t != "").Distinct()) { Centred(g, line, 27, item.IsUnique ? Unique : Gold, y + 15); y += 31; }
+            foreach (var line in new[] { chosen is null ? item.Name : "", item.Base }.Where(t => t != "").Distinct()) { Centred(g, line, 27, item.IsUnique ? Unique : item.IsGem ? Gem : Gold, y + 15); y += 31; }
         }
 
         if (IsChoosing) return DrawBottom(g, DrawChoices(g, y));
         if (chosen is not null) y = DrawChosen(g, y);
 
-        var here = tab.Filters.Where(f => !f.Hidden && !placed.ContainsKey(f)).ToList();
-        var hidden = tab.Filters.Where(f => f.Hidden && f.Kind != "not" && !placed.ContainsKey(f)).ToList();
+        var (here, hidden) = Rows();
         if (here.Count > 0 || hidden.Count > 0) y += 4;
         foreach (var f in here) { DrawRow(g, f, y); y += RowHeight; }
         if (hidden.Count > 0)
@@ -459,11 +496,11 @@ partial class PriceView : PanelView
         DrawTick(g, tooltipLeft + TickIn, y + RowHeight / 2, 17, f.On);
         // Long ones are made to fit between the diamond and the box.
         float size = 23, room = width - 2 * tooltipLeft - 2 * 112;
-        while (size > 15 && Width(g, f.Text, size) > room) size--;
-        Centred(g, f.Text, size, f.On ? On : Off, y + RowHeight / 2);
+        while (size > 15 && Width(g, f.Shown, size) > room) size--;
+        Centred(g, f.Shown, size, f.On ? On : Off, y + RowHeight / 2);
         DrawChip(g, f, false, width - tooltipLeft - ChipIn, y + RowHeight / 2);
         Spots.Add(Own(f, new(0, y, width, RowHeight), id));
-        DrawFractured(g, f, tooltipLeft, tooltipLeft + TickIn + 18, (width - Width(g, f.Text, size)) / 2, y + RowHeight / 2);
+        DrawFractured(g, f, tooltipLeft, tooltipLeft + TickIn + 18, (width - Width(g, f.Shown, size)) / 2, y + RowHeight / 2);
     }
 
     /// The switch on a fractured modifier: lit when it has to be fractured on the others too. It goes between the diamond
@@ -720,7 +757,8 @@ partial class PriceView : PanelView
             Piece(g, (o.Price, o.Currency == "divine" ? Rgb(0x9fd4ff) : Rgb(0xecd096), 22f), priceEnd - Width(g, o.Price.Shown, 22), middle, Dim, opacity);
             if (o.Times > 1) Text(g, "× " + o.Times, 20, ink, priceEnd + 46, middle);
             float level = Text(g, "Level ", 20, Dim(Quiet), width * 0.49f, middle);
-            Text(g, o.Item.ItemLevel.ToString(), 20, ink, level, middle);
+            level = Text(g, (item.IsGem ? o.Item.GemLevel : o.Item.ItemLevel).ToString(), 20, ink, level, middle);
+            if (item.IsGem && o.Item.Quality > 0) Text(g, $" · {o.Item.Quality}%", 20, ink, level, middle);
             var (age, ago) = (Age(DateTimeOffset.UtcNow - o.Since), " ago");
             float x = width - 24 - Width(g, age + ago, 20);
             Text(g, ago, 20, Dim(Quiet), Text(g, age, 20, ink, x, middle), middle);
@@ -736,7 +774,7 @@ partial class PriceView : PanelView
 
         if (stage == Stage.Done)
         {
-            Centred(g, "Point at one to see all of it, and its rolls on your item", 18, Hint, y + 14);
+            Centred(g, item.IsGem ? "Point at one to see all of it" : "Point at one to see all of it, and its rolls on your item", 18, Hint, y + 14);
             y += 26;
         }
         g.Restore(before);

@@ -10,6 +10,9 @@ partial class TradeFilter
     /// The trade site's ids for it; any one of them will do. Or one of our own, "item.dps", for what is no modifier.
     public required string[] Ids;
     public required string Text;
+    /// What else is counted in it, to show after its text.
+    public string With = "";
+    public string Shown => Text + With;
     public string Kind = "";
     /// Of a fractured modifier: the ids for having it at all, fractured or not. The site keeps the two apart.
     public string[]? Either;
@@ -37,6 +40,11 @@ partial class TradeFilter
     public List<StatSource> Sources = [];
     /// How much of this filter one line of any item gives, to compare listings: the modifier and what to count it for.
     public Dictionary<string, double> Counts = [];
+
+    /// A total that the site adds up for the search: the ids of what counts, and for how much.
+    public Dictionary<string, double>? Sum;
+    /// It gets a line of its own under the item, also when it is about one line of it.
+    public bool Below;
 
     /// For what is the lowest of several totals.
     public Dictionary<string, double>[]? EachOf;
@@ -120,12 +128,12 @@ partial class TradePreset
     public required string Name;
     public required TradeItem Item;
     public List<TradeFilter> Filters = [];
-    private TradeTerm? kindOnly, level, quality, sockets, rarity, tier, area;
+    private TradeTerm? kindOnly, gemLevel, level, quality, sockets, rarity, tier, area;
     private TradeChoice? corrupted;
     /// Whether this looks for the very base, to craft on.
     private bool exact;
 
-    public IEnumerable<TradeTerm> Terms => new[] { kindOnly, rarity, area, level, quality, sockets, tier, corrupted }.OfType<TradeTerm>();
+    public IEnumerable<TradeTerm> Terms => new[] { kindOnly, rarity, area, gemLevel, level, quality, sockets, tier, corrupted }.OfType<TradeTerm>();
 
     private static readonly Dictionary<string, (string Id, string Name)> Kinds = new()
     {
@@ -147,6 +155,7 @@ partial class TradePreset
         exactly.AddTerms();
         exactly.Filters = new FilterMaker(item, data, item.IsTablet || item.IsWaystone ? 10 : 2).Exact();
         if (item.IsUnique) exactly.Name = SameUnique;
+        if (item.IsGem) exactly.Name = "This gem";
         if (item.Unidentified || item.Rarity == "Normal" || !item.IsUnique && ByName(item)) return [exactly];
 
         var similar = new TradePreset { Name = item.IsUnique ? SameUnique : "Similar items", Item = item };
@@ -159,7 +168,7 @@ partial class TradePreset
     }
 
     /// These are not compared with others of their kind.
-    private static bool ByName(TradeItem item) => item.IsWombgift || item.IsTrialKey || item.IsTablet || item.IsWaystone;
+    private static bool ByName(TradeItem item) => item.IsWombgift || item.IsTrialKey || item.IsTablet || item.IsWaystone || item.IsGem;
 
     public const string SameUnique = "This unique";
 
@@ -171,6 +180,15 @@ partial class TradePreset
         if (Item.IsTrialKey)
         {
             if (Item.AreaLevel > 0) area = new("") { Number = Item.AreaLevel, Wording = n => $"Area level {n}+" };
+            return;
+        }
+        if (Item.IsGem)
+        {
+            // Which of them start ticked is Exiled Exchange 2's rule: what few gems have.
+            if (Item.GemLevel > 0) gemLevel = new("") { Number = Item.GemLevel, Wording = n => $"Level {n}+", IsOn = Item.GemLevel >= 19 };
+            if (Item.Quality > 0) quality = new("") { Number = Item.Quality, Wording = n => $"Quality {n}%+", IsOn = Item.Quality >= 16 };
+            if (Item.Sockets > 0) sockets = new("") { Number = Item.Sockets, Wording = n => $"{n}+ sockets", IsOn = Item.Sockets >= 3 };
+            corrupted = new("Corrupted", Item.Corrupted ? null : false);
             return;
         }
         if (Item.Quality > 20) quality = new("") { Number = Item.Quality, Wording = n => $"Quality {n}%+", IsOn = Item.Rarity != "Rare" };
@@ -187,7 +205,9 @@ partial class TradePreset
     private bool MagicJewel => Item.Rarity == "Magic" && Item.Category == "Jewel";
 
     /// The search as the trade site wants it.
-    public JsonObject Request()
+    /// With `cheap`, a total of a single modifier is asked for as any one modifier that has as much. That finds less, but adding up is
+    /// more than the site does for those without a login.
+    public JsonObject Request(bool cheap = false)
     {
         var filters = new JsonObject();
         void Set(string group, string name, string part, JsonNode value)
@@ -202,21 +222,28 @@ partial class TradePreset
         if (Item.IsUnique && Item.Name != Item.Base) query["name"] = Item.Name;
         if (kindOnly is { IsOn: true }) Set("type_filters", "category", "option", Kinds[Item.Category].Id); else query["type"] = Item.Base;
         if (Item.IsUnique && Item.Name == Item.Base) Set("type_filters", "rarity", "option", "unique");
-        if (!Item.IsUnique && !Item.IsWombgift && !Item.IsTrialKey) Set("type_filters", "rarity", "option", rarity is { IsOn: true } ? Item.Rarity.ToLowerInvariant() : "nonunique");
+        if (Item.GemSort is { } sort) Set("type_filters", "category", "option", "gem." + sort);
+        if (!Item.IsUnique && !Item.IsWombgift && !Item.IsTrialKey && !Item.IsGem) Set("type_filters", "rarity", "option", rarity is { IsOn: true } ? Item.Rarity.ToLowerInvariant() : "nonunique");
         if (level is { IsOn: true }) Set("type_filters", "ilvl", "min", level.Number);
         if (quality is { IsOn: true }) Set("type_filters", "quality", "min", quality.Number);
-        if (sockets is { IsOn: true }) Set("equipment_filters", "rune_sockets", "min", sockets.Number);
+        if (gemLevel is { IsOn: true }) Set("misc_filters", "gem_level", "min", gemLevel.Number);
+        if (sockets is { IsOn: true })
+            if (Item.IsGem) Set("misc_filters", "gem_sockets", "min", sockets.Number); else Set("equipment_filters", "rune_sockets", "min", sockets.Number);
         if (tier is { IsOn: true })
             if (Item.UnidentifiedTier > 0) Set("misc_filters", "unidentified_tier", "min", tier.Number); else Set("misc_filters", "identified", "option", "false");
         if (area is { IsOn: true }) Set("misc_filters", "area_level", "min", area.Number);
-        if (!Item.Sanctified && !Item.IsTrialKey)
+        if (Item.IsGem)
+        {
+            if (corrupted?.Answer is { } clean) Set("misc_filters", "corrupted", "option", clean ? "true" : "false");
+        }
+        else if (!Item.Sanctified && !Item.IsTrialKey)
         {
             if (corrupted?.Answer is { } yes) Set("misc_filters", "corrupted", "option", yes ? "true" : "false");
             if (Item.Corrupted && !Item.TwiceCorrupted && !Item.IsWaystone) Set("misc_filters", "twice_corrupted", "option", "false");
             if (!Item.IsUnique && (!Item.Corrupted || MagicJewel)) Set("misc_filters", "sanctified", "option", "false");
         }
-        if (exact && !Item.IsFractured && !Item.IsTrialKey) Set("misc_filters", "fractured_item", "option", "false");
-        if (!Item.Mirrored && !Item.IsUnique && !Item.IsTrialKey) Set("misc_filters", "mirrored", "option", "false");
+        if (exact && !Item.IsFractured && !Item.IsTrialKey && !Item.IsGem) Set("misc_filters", "fractured_item", "option", "false");
+        if (!Item.Mirrored && !Item.IsUnique && !Item.IsTrialKey && !Item.IsGem) Set("misc_filters", "mirrored", "option", "false");
 
         JsonArray all = [], groups = [new JsonObject { ["type"] = "and", ["filters"] = all }], none = [];
         foreach (var one in Filters)
@@ -229,7 +256,16 @@ partial class TradePreset
                 if (one != picked[0]) continue;
                 f = Added(picked);
             }
-            if (Own.TryGetValue(f.Ids[0], out var name))
+            if (f.Sum is { } sum)
+            {
+                bool any = !f.HasLimit || cheap && f.Sources.Count == 1 && sum.Values.All(v => v == 1);
+                var limits = new JsonObject();
+                if (f.Min is { } least) limits["min"] = least;
+                if (f.Max is { } most) limits["max"] = most;
+                groups.Add(any ? new JsonObject { ["type"] = "count", ["value"] = new JsonObject { ["min"] = 1 }, ["filters"] = new JsonArray([.. sum.Keys.Select(id => One(f, id))]) }
+                    : new JsonObject { ["type"] = "weight", ["value"] = limits, ["filters"] = new JsonArray([.. sum.Select(s => new JsonObject { ["id"] = s.Key, ["value"] = new JsonObject { ["weight"] = s.Value } })]) });
+            }
+            else if (Own.TryGetValue(f.Ids[0], out var name))
             {
                 var group = name.StartsWith("map_") ? "map_filters" : "equipment_filters";
                 if (f.Min is { } min) Set(group, name, "min", min);

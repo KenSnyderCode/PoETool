@@ -22,6 +22,8 @@ CATEGORIES = {
 }
 # Only their uniques can be looked up.
 UNIQUES_ONLY = {'Charm', 'Flask', 'Relic'}
+# The site's names for the kinds of skill gems.
+GEMS = {'Active Skill Gem': 'activegem', 'Support Skill Gem': 'supportgem', 'MetaSkillGem': 'metagem'}
 # The keys to the trials; others of their kind are traded by the stack or not at all.
 TRIAL_KEYS = 'MiscMapItem'
 # The dearest three anointment ingredients; an amulet with another one is worth no more for it.
@@ -68,7 +70,7 @@ for entry in lines('stats.ndjson'):
         line['test'] = [t for _, t in kept]
     stats.append(line)
 
-bases, currencies, uniques, icons = {}, {}, {}, {}
+bases, currencies, uniques, icons, gems = {}, {}, {}, {}, {}
 for item in lines('items.ndjson'):
     if item.get('refName', 'INCOMPLETE') == 'INCOMPLETE': continue
     icon = item.get('icon') if str(item.get('icon')).startswith('https://') else None
@@ -79,6 +81,10 @@ for item in lines('items.ndjson'):
         continue
     if icon: icons.setdefault(item['refName'], icon)
     category = item.get('craftable', {}).get('category')
+    if item['namespace'] == 'GEM' and category in GEMS:
+        # A few names are both a skill and a support.
+        kinds = gems.get(item['refName'], '').split()
+        gems[item['refName']] = ' '.join(sorted({*kinds, GEMS[category]}))
     if item['namespace'] != 'ITEM': continue
     trial = category == TRIAL_KEYS and (item['refName'].endswith(' Barya') or item['refName'] == 'Inscribed Ultimatum')
     if category in CATEGORIES | UNIQUES_ONLY or trial: bases[item['refName']] = category
@@ -95,5 +101,5 @@ for kind in NINJA_KINDS:
 with open(OUT, 'w', encoding='utf-8', newline='\n') as f:
     f.write('{\n"stats": [\n' + ',\n'.join(json.dumps(s, ensure_ascii=False, separators=(',', ':')) for s in stats) + '\n],\n"bases": '
             + json.dumps(bases, ensure_ascii=False, separators=(',', ':')) + ',\n"currencies": ' + json.dumps(currencies, ensure_ascii=False, separators=(',', ':'))
-            + ',\n"uniques": ' + json.dumps(uniques, ensure_ascii=False, separators=(',', ':')) + ',\n"goods": ' + json.dumps(goods, ensure_ascii=False, separators=(',', ':')) + '\n}\n')
-print(len(stats), 'texts,', len(bases), 'bases,', len(currencies), 'currencies,', sum(map(len, uniques.values())), 'uniques,', len(goods), 'goods,', os.path.getsize(OUT) // 1024, 'KB')
+            + ',\n"uniques": ' + json.dumps(uniques, ensure_ascii=False, separators=(',', ':')) + ',\n"gems": ' + json.dumps(gems, ensure_ascii=False, separators=(',', ':')) + ',\n"goods": ' + json.dumps(goods, ensure_ascii=False, separators=(',', ':')) + '\n}\n')
+print(len(stats), 'texts,', len(bases), 'bases,', len(currencies), 'currencies,', sum(map(len, uniques.values())), 'uniques,', len(gems), 'gems,', len(goods), 'goods,', os.path.getsize(OUT) // 1024, 'KB')

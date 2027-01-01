@@ -126,11 +126,12 @@ class TradeSite : IDisposable
         JsonNode found;
         if (DateTime.UtcNow > learnedUntil) (small, refused) = (0, int.MaxValue);
         Dictionary<string, string> left;
+        bool cheap = false;
         // With the login nothing has to be left out. What is as big as one that was refused goes there right away.
         bool mayLogin = Login is { IsOn: true }, login = mayLogin && CountFilters(preset.Request()) is var (mods, others) && mods + others >= refused;
         while (true)
         {
-            var asked = preset.Request();
+            var asked = preset.Request(cheap);
             left = MakeSmaller(asked, mayLogin ? 0 : small);
             var sent = asked.ToJsonString();
             try
@@ -147,6 +148,7 @@ class TradeSite : IDisposable
                 learnedUntil = DateTime.UtcNow.AddHours(1);
                 refused = Math.Min(refused, modifiers + rest);
                 if (mayLogin) login = true;
+                else if (!cheap && !JsonNode.DeepEquals(preset.Request(), preset.Request(cheap: true))) cheap = true;
                 else if (small == LeftOut.Length) throw;
                 else small++;
             }
@@ -220,8 +222,9 @@ class TradeSite : IDisposable
         });
     }
 
+    /// Adding up costs the site about as much as seven filters more.
     private static (int Modifiers, int Others) CountFilters(JsonObject request) =>
-        (request["query"]!["stats"]!.AsArray().Sum(g => g!["filters"]!.AsArray().Count), request["query"]!["filters"]!.AsObject().Sum(g => g.Value!["filters"]!.AsObject().Count));
+        (request["query"]!["stats"]!.AsArray().Sum(g => g!["filters"]!.AsArray().Count + (g["type"]!.GetValue<string>() == "weight" ? 7 : 0)), request["query"]!["filters"]!.AsObject().Sum(g => g.Value!["filters"]!.AsObject().Count));
 
     private async Task<JsonNode> Ask(RateLimit limit, Func<HttpRequestMessage> request, Action<int> waiting, CancellationToken stop, bool login)
     {

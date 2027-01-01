@@ -45,6 +45,9 @@ class Settings
     public bool RitualPrices { get; set; } = true;
     public int RitualFrom { get; set; } = RitualStops.Usual;
 
+    /// The day the prices were last fetched from where GitHub counts it: see FilterUpdater.
+    public string PricesCounted { get; set; } = "";
+
     /// The newest version the player has been told about, to say it once.
     public string ToldVersion { get; set; } = "";
     /// Whether the introduction has been shown.

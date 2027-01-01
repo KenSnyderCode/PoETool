@@ -9,6 +9,8 @@ record TooltipSpot(Rectangle Area, Dictionary<object, RectangleF> Lines)
 {
     /// How high the frame with the name is, in pixels.
     public int Head { get; init; }
+    /// Above this, from its top, the lines are not in the middle, so words there can't be told by their place.
+    public int TextFrom { get; init; }
     /// How large the game is, compared to 1440 pixels.
     public float Scaled { get; init; } = 1;
 
@@ -18,6 +20,8 @@ record TooltipSpot(Rectangle Area, Dictionary<object, RectangleF> Lines)
     private const float Sides = 230;
     /// From the middle of the last line to the bottom, from the middle of the first to the top, and the most between two.
     private const float Under = 23, Above = 23, Gap = 72;
+    /// Beside the longest line of one without modifiers.
+    private const float Plain = 35;
     private const double Alike = 0.6;
 
     public static float Scale(int gameHeight) => gameHeight / Designed;
@@ -25,6 +29,7 @@ record TooltipSpot(Rectangle Area, Dictionary<object, RectangleF> Lines)
     /// What the game shows for an item whose text was copied. Null when it isn't in the picture.
     public static TooltipSpot? Find(Bitmap picture, TradeItem item, Point mouse, Action<string>? log = null)
     {
+        if (item.IsGem) return Gem(picture, item, mouse, log);
         float scale = Scale(picture.Height);
         var wanted = item.Mods.SelectMany(m => m.Lines).Select(l => (Key: (object)l, Text: l.Line)).Concat(item.Properties.Select(p => (Key: (object)p.Key, Text: p.Value))).ToList();
         var places = Places(item, wanted);
@@ -49,6 +54,65 @@ record TooltipSpot(Rectangle Area, Dictionary<object, RectangleF> Lines)
         }
         return null;
     }
+
+    // ---- Gems. They have a tooltip of their own: wide, with a picture, and the lines at the left.
+
+    /// How wide that is, how far its lines and the name are from the left, the name from the top, and the frame with the name.
+    private const float GemWide = 900, GemLine = 29, GemName = 99, GemTop = 23, GemHead = 73;
+
+    /// The top of a gem's tooltip, down to what the gem does. The long part below that says nothing about its price.
+    private static TooltipSpot? Gem(Bitmap picture, TradeItem item, Point mouse, Action<string>? log)
+    {
+        float scale = Scale(picture.Height);
+        foreach (var (size, cleanup) in new[] { (1f, Cleanup.Normal), (1.5f, Cleanup.Soft) })
+        {
+            var look = TooltipReader.FirstLook(picture, size, cleanup);
+            // The name can be somewhere else as well, such as in the chat; only on the tooltip are the gem's lines below it.
+            var names = look.Select(r => Named(r, item.Name)).OfType<Row>().ToList();
+            // A long name can be cut where the parts that were read meet.
+            if (names.Count == 0 && look.Where(r => item.GemLines.Any(l => Likeness(r.Text, Notes(l)) >= 0.9)).MinBy(r => r.MiddleY) is { } below)
+                names = ScreenText.Read(picture, Rectangle.Round(new RectangleF(below.Box.Left - 10 * scale, below.Box.Top - 220 * scale, GemWide * scale, 220 * scale)), size, cleanup)[0]
+                    .Select(r => Named(r, item.Name)).OfType<Row>().ToList();
+            var found = names.Select(name =>
+            {
+                float left = name.Box.Left - GemName * scale;
+                var lines = look.Where(r => Math.Abs(r.Box.Left - left - GemLine * scale) < 12 * scale && r.MiddleY > name.MiddleY + 40 * scale && r.MiddleY < name.MiddleY + 480 * scale
+                    && item.GemLines.Any(l => Likeness(r.Text, Notes(l)) >= 0.7)).ToList();
+                return (Name: name, Lines: lines);
+            }).OrderByDescending(f => f.Lines.Count).ThenBy(f => Math.Abs(f.Name.MiddleX - mouse.X)).FirstOrDefault();
+            if (found.Name is null || found.Lines.Count < 2) continue;
+
+            float start = Middle(found.Lines.Select(l => l.Box.Left)) - GemLine * scale, top = found.Name.MiddleY - GemTop * scale;
+            float last = found.Lines.Max(l => l.MiddleY), lines = last + 12 * scale;
+            var words = item.Rest.SelectMany(l => l.Split(' ')).Select(Letters).Where(w => w.Length > 2).ToHashSet();
+            // Its lines are closer together than what comes after them.
+            float most = 60;
+            foreach (var row in look.Where(r => r.MiddleY > last && r.Box.Left > start && r.Box.Right < start + GemWide * scale).OrderBy(r => r.MiddleY))
+            {
+                if (row.MiddleY - last > most * scale) break;
+                var own = row.Words.Select(w => Letters(w.Text)).Where(w => w.Length > 2).ToList();
+                if (own.Count > 0 && own.Count(words.Contains) >= 0.6 * own.Count) (last, most) = (row.MiddleY, 36);
+            }
+            var area = Rectangle.Round(new RectangleF(start, top, GemWide * scale, last + Under * scale - top));
+            area.Intersect(new Rectangle(Point.Empty, picture.Size));
+            log?.Invoke($"gem {area}, {found.Lines.Count} lines");
+            return new(area, []) { Head = (int)(GemHead * scale), TextFrom = (int)(lines - top), Scaled = scale };
+        }
+        return null;
+    }
+
+    /// The words of a row that are this text. Two lines close to each other can be read as one. Null when it is not there.
+    private static Row? Named(Row row, string text)
+    {
+        // In their order from the left, by lines of the tooltip.
+        int count = text.Split(' ').Length;
+        var runs = from some in row.Words.GroupBy(w => row.Words.First(o => Math.Abs(o.MiddleY - w.MiddleY) < w.Box.Height * 0.7f)).Select(g => g.OrderBy(w => w.Box.Left).ToList())
+                   from start in Enumerable.Range(0, some.Count) from n in Enumerable.Range(Math.Max(1, count - 1), 3) where start + n <= some.Count
+                   select new Row(some.GetRange(start, n));
+        return runs.Select(r => (Row: r, Score: Likeness(r.Text, text))).Where(r => r.Score >= 0.8).OrderByDescending(r => r.Score).FirstOrDefault().Row;
+    }
+
+    private static string Notes(string line) => line.Replace(" (augmented)", "").Replace(" (unmet)", "");
 
     // ---- Where each line has to be. The game's own numbers (F1) and other windows can lie over a tooltip, and then
     // what is still readable tells where the rest is.
@@ -160,6 +224,15 @@ record TooltipSpot(Rectangle Area, Dictionary<object, RectangleF> Lines)
         float guess = widest > 0 ? (widest + Sides * scale) / 2 : 0;
         // The frame is rounded at its ends, so the straight line stops short. It is for items without modifiers to go by.
         float half = guess > 0 ? guess : frame is { } f ? f.Half + 14 * scale : 230 * scale;
+        if (item.Mods.Count == 0)
+        {
+            // Without modifiers the widest of the other lines says it better, unless the name is wider still.
+            float text = reads.SelectMany(r => r).Where(r => Near(r) && Math.Abs(r.MiddleX - centre) < 12 * scale && (Math.Abs(r.MiddleY - anchor.MiddleY) < 8 * scale || places.Any(p => Reads(r.Text, p.Text))
+                    || item.Rest.Any(l => Reads(r.Text, l) || Letters(r.Text) is { Length: > 8 } some && Letters(l).Contains(some))))
+                .Select(r => r.Box.Width).DefaultIfEmpty(0).Max() / 2 + Plain * scale;
+            float name = names.Select(r => r.Box.Width).DefaultIfEmpty(0).Max() / 2 + Plain * scale;
+            half = name < text ? text : Math.Max(half, text);
+        }
         float top = firstLine - Above * scale;
         log?.Invoke($"centre {centre:0} first line {firstLine:0} half {half:0} from lines {guess:0} from frame {frame?.Half:0} top {top:0}, frame {frame?.Top}");
 
@@ -169,7 +242,7 @@ record TooltipSpot(Rectangle Area, Dictionary<object, RectangleF> Lines)
         for (int i = 0; i < reads.Count; i++)
             foreach (var row in reads[i].Where(r => r.MiddleY > anchor.MiddleY + 12 * scale).OrderBy(r => r.MiddleY))
             {
-                var words = row.Words.Where(w => w.Box.Left > left + 82 * scale && w.Box.Right < right - 50 * scale).ToList();
+                var words = row.Words.Where(w => w.Box.Left > left + (item.Mods.Count == 0 ? 20 : 82) * scale && w.Box.Right < right - (item.Mods.Count == 0 ? 20 : 50) * scale).ToList();
                 if (words.Count == 0) continue;
                 var box = words.Select(w => w.Box).Aggregate(RectangleF.Union);
                 float y = box.Top + box.Height / 2;

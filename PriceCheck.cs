@@ -149,7 +149,10 @@ class PriceCheck(string home, string fontPath, Settings settings, TradeBrowser b
                 data ??= TradeData.Load(Path.Combine(home, "data", "trade.json"));
                 if (Goods.Read(text, data, prices) is { } goods) return (goods, null, null);
                 var item = TradeItem.Parse(text, data);
-                return (null, item, TooltipSpot.Find(screen, item, mouse));
+                var log = new List<string>();
+                var spot = TooltipSpot.Find(screen, item, mouse, log.Add);
+                if (item.IsGem && settings.KeepReads) App.KeepRead(screen, [.. log, $"mouse {mouse}", text]);
+                return (null, item, spot);
             });
             site ??= new TradeSite(data!, log: Path.Combine(Installation.Home, "trade-log.txt")) { Login = new BrowserLogin(settings, browser) };
             logos ??= new CurrencyPictures(data!.Currencies, Path.Combine(Installation.Home, "currency"));

@@ -15,6 +15,9 @@ class FilterUpdater(Settings settings)
     private const string Repository = "NeverSinkDev/NeverSink-Filter-for-PoE2";
     /// The shared price file, made once a day by a GitHub Action.
     private const string PricesUrl = "https://raw.githubusercontent.com/KenSnyderCode/PoETool/main/data/prices.json";
+    /// The same file with a release, where GitHub counts how often it is fetched: that is how we know about how many use PoETool.
+    /// Nothing about the player goes along. Once a day at most, so each copy counts once.
+    private const string CountedUrl = "https://github.com/KenSnyderCode/PoETool/releases/download/prices/prices.json";
     private static readonly TimeSpan MaxPriceAge = TimeSpan.FromHours(20), VersionCheck = TimeSpan.FromHours(20), Retry = TimeSpan.FromMinutes(50);
 
     private static readonly string Shipped = Path.Combine(AppContext.BaseDirectory, "data"), Downloaded = Path.Combine(Installation.Home, "downloaded");
@@ -124,10 +127,26 @@ class FilterUpdater(Settings settings)
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException or JsonException or IOException or InvalidDataException or UnauthorizedAccessException or KeyNotFoundException) { }
     }
 
-    private static async Task FetchPrices(HttpClient http)
+    private async Task FetchPrices(HttpClient http)
     {
-        var json = await http.GetStringAsync(PricesUrl);
-        Prices.Parse(json);
+        string? json = null;
+        var today = DateTime.UtcNow.ToString("yyyy-MM-dd");
+        if (settings.PricesCounted != today)
+        {
+            settings.PricesCounted = today;
+            settings.Save();
+            await Try(async () =>
+            {
+                var counted = await http.GetStringAsync(CountedUrl);
+                Prices.Parse(counted);
+                json = counted;
+            });
+        }
+        if (json is null)
+        {
+            json = await http.GetStringAsync(PricesUrl);
+            Prices.Parse(json);
+        }
         Directory.CreateDirectory(Downloaded);
         File.WriteAllText(Path.Combine(Downloaded, "prices.json"), json);
     }

@@ -18,3 +18,11 @@ jobs:
           git add data/prices.json
           git commit -m "Prices of $(date -u +%F)"
           git push
+      # The same file with a release, where GitHub counts the downloads: about how many copies of PoETool are in use. The count
+      # starts again with each new file, so the log keeps it.
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view prices > /dev/null 2>&1 || gh release create prices --prerelease --title "Daily prices" --notes "The price file PoETool fetches once a day. To get PoETool, see the latest release."
+          gh release view prices --json assets --jq '.assets[] | "fetched \(.downloadCount) times since \(.createdAt)"' | tee -a "$GITHUB_STEP_SUMMARY"
+          gh release upload prices data/prices.json --clobber

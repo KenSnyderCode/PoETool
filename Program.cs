@@ -477,7 +477,7 @@ class App : ApplicationContext
 
     /// Keeps the latest reads that found an item: what the screen showed and what was made of it.
     /// They stay on this PC, in the debug folder next to the program.
-    private static void KeepRead(Bitmap picture, List<string> log)
+    public static void KeepRead(Bitmap picture, List<string> log)
     {
         var name = Path.Combine(DebugFolder, DateTime.Now.ToString("yyyyMMdd-HHmmss-fff"));
         picture.Save(name + ".png", ImageFormat.Png);

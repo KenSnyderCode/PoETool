@@ -2,6 +2,12 @@
 
 PoETool shows this list in its settings window. One short line for each change.
 
+## 0.1.17 (December 31)
+- Price check for skill and support gems, by level, quality and sockets.
+- Price check: search for totals, whatever the type, like damage to attacks, damage as extra and all attributes.
+- PoETool's daily price download is now counted, to see about how many people use it. Nothing about you is sent.
+- Fixed: on items with a small tooltip, the price check was wider than the item.
+
 ## 0.1.16 (December 31)
 - Fixed: the PoETool window was cut off if Windows display scaling was above 100%.
 - The PoETool window can be resized.

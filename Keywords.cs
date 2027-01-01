@@ -74,6 +74,7 @@ partial class Keywords
                       select (l.Box, k.Id, Wide: wide, X: spot.Area.Width / 2f - whole / 2 + left + wide / 2, IsBroken: whole > spot.Area.Width - 100 * scale || l.Box is { } b && b.Height > 40 * scale)).ToList();
         foreach (var (x, y, w) in Underlines(tooltip, spot.Head, scale))
         {
+            if (y < spot.TextFrom) continue;
             var best = places.Where(p => Math.Abs(p.Wide - w) < Math.Max(7 * scale, 0.12f * w))
                 .Where(p => p.Box is not { } b || y > b.Top - spot.Area.Y && y < b.Bottom - spot.Area.Y + 10 * scale)
                 .Select(p => (p.Id, Off: Math.Abs(p.Wide - w) + (p.IsBroken ? 20 * scale : Math.Abs(p.X - x - w / 2f))))

@@ -39,6 +39,7 @@ class OfferCard
 
         var properties = Array(item, "properties").Select(Property).ToList();
         if (Array(item, "sockets").Count() is > 0 and var sockets) properties.Add(new([new("Sockets: "), new(sockets.ToString(), 0)]));
+        if (Array(item, "gemSockets").Count() is > 0 and var holes) properties.Add(new([new("Sockets: "), new(holes.ToString(), 0)]));
         Add(properties.Concat(Array(item, "grantedSkills").Select(Property)));
 
         var level = new List<Line>();
@@ -143,7 +144,7 @@ partial class PriceView
         var age = $"listed {Age(DateTimeOffset.UtcNow - o.Since)} ago";
         float room = Right - Left - Width(g, age, 17) - 14;
         RightText(age, 17, Hint, y + 13);
-        var title = card.Rarity switch { "Unique" => Unique, "Magic" => On, "Rare" => Gold, _ => Value };
+        var title = card.Rarity switch { "Unique" => Unique, "Magic" => On, "Rare" => Gold, "Gem" => Gem, _ => Value };
         foreach (var line in new[] { card.Name, card.Base }.Where(t => t != ""))
         {
             float size = 23;

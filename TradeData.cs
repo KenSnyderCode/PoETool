@@ -39,10 +39,12 @@ partial class TradeData
 
     /// The uniques of each base.
     public Dictionary<string, UniqueKind[]> Uniques { get; }
+    /// Each skill gem and its kind on the trade site, "activegem", "supportgem" or "metagem"; a few names are two kinds.
+    public Dictionary<string, string> Gems { get; }
     /// What is traded by the stack, with its picture's address, if known, and the list poe.ninja has it on.
     public Dictionary<string, string?[]> Goods { get; }
 
-    private record File(FileGroup[] Stats, Dictionary<string, string> Bases, Dictionary<string, string[]> Currencies, Dictionary<string, UniqueKind[]> Uniques, Dictionary<string, string?[]> Goods);
+    private record File(FileGroup[] Stats, Dictionary<string, string> Bases, Dictionary<string, string[]> Currencies, Dictionary<string, UniqueKind[]> Uniques, Dictionary<string, string> Gems, Dictionary<string, string?[]> Goods);
     private record FileGroup(Stat[] Stats, string? Pick, JsonElement[]? Test);
 
     private TradeData(File file)
@@ -50,6 +52,7 @@ partial class TradeData
         Bases = file.Bases;
         Currencies = file.Currencies;
         Uniques = file.Uniques;
+        Gems = file.Gems;
         Goods = file.Goods;
         foreach (var g in file.Stats)
         {
