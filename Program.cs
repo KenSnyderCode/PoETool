@@ -110,7 +110,7 @@ static class Program
             var hotkeys = new List<(Hotkey, string)> { (Hotkey.ForCraft(settings), App.CraftLabel), (Hotkey.ForPrices(settings), App.PriceLabel), (Hotkey.ForMarket(settings), App.MarketLabel) };
             var updater = new Updater();
             try { updater.Check().GetAwaiter().GetResult(); } catch (HttpRequestException) { }
-            using var window = new SettingsWindow(hotkeys, settings, filters, updater, new TradeBrowser(), font) { Hidden = true };
+            using var window = new SettingsWindow(hotkeys, Hotkey.ForJewels(settings), settings, filters, updater, new TradeBrowser(), font) { Hidden = true };
             Photograph(window, shot);
             // The same with the list of changes.
             window.ShowChanges(true);
@@ -208,13 +208,13 @@ class App : ApplicationContext
     private const int TooltipDelay = 90;
     /// How many reads the debug folder holds.
     private const int KeptReads = 20;
-    public const string CraftLabel = "Open item in Craft of Exile", PriceLabel = "Price check an item", MarketLabel = "Currency prices";
+    public const string CraftLabel = "Open item in Craft of Exile", PriceLabel = "Price check an item", MarketLabel = "Currency prices", JewelLabel = "Timeless jewels";
 
     private readonly TooltipReader reader;
     private readonly OverlayWindow overlay;
     private readonly NotifyIcon tray;
     private readonly Settings settings = Settings.Load();
-    private readonly Hotkey hotkey, priceKeys, marketKeys;
+    private readonly Hotkey hotkey, priceKeys, marketKeys, jewelKeys;
     private readonly PriceCheck prices;
     private readonly TradeBrowser browser = new();
     private readonly StashHelper stash;
@@ -267,6 +267,8 @@ class App : ApplicationContext
         marketKeys = Hotkey.ForMarket(settings);
         marketKeys.Pressed += OpenMarket;
         hotkeys.Add((marketKeys, MarketLabel));
+        jewelKeys = Hotkey.ForJewels(settings);
+        jewelKeys.Pressed += OpenJewels;
         exchange = new ExchangeHelper(font, settings, () => marketKeys.Keys == Keys.None ? "" : Hotkey.Name(marketKeys.Keys), OpenMarket);
         var logos = new Lazy<CurrencyPictures>(() => new(TradeData.Load(Path.Combine(AppContext.BaseDirectory, "data", "trade.json")).Currencies, Path.Combine(Installation.Home, "currency")));
         ritual = new RitualHelper(AppContext.BaseDirectory, font, settings, logos);
@@ -288,7 +290,7 @@ class App : ApplicationContext
     {
         if (window is null)
         {
-            window = new SettingsWindow(hotkeys, settings, filter, updater, browser, font);
+            window = new SettingsWindow(hotkeys, jewelKeys, settings, filter, updater, browser, font);
             window.QuitPressed += ExitThread;
             window.IntroPressed += ShowIntro;
             window.UpdatePressed += InstallUpdate;
@@ -334,6 +336,12 @@ class App : ApplicationContext
                 window?.ShowTaken(keys);
                 Say($"{Hotkey.Name(keys.Keys)} is used by another program. Double-click this icon to pick other keys.");
             }
+        // Only while the player wants to try things out.
+        if (!jewelKeys.SetActive(game is not null && Experimental.Any && settings.Experiments) && takenKeys.Add(jewelKeys.Keys))
+        {
+            window?.ShowTaken(jewelKeys);
+            Say($"{Hotkey.Name(jewelKeys.Keys)} is used by another program. Double-click this icon to pick other keys.");
+        }
         stash.Follow(game);
         ritual.Follow(game);
         runes.Follow(game);
@@ -414,7 +422,10 @@ class App : ApplicationContext
         finally { copying = false; }
     }
 
-    private async void OpenMarket()
+    private void OpenMarket() => OpenList(() => prices.OpenMarket(marketKeys.Keys));
+    private void OpenJewels() => OpenList(() => prices.OpenJewels(jewelKeys.Keys));
+
+    private async void OpenList(Func<Task> open)
     {
         if (copying) return;
         copying = keepClear = true;
@@ -422,7 +433,7 @@ class App : ApplicationContext
         {
             // The hotkey has Alt in it, and the numbers on an item would stay under the list.
             if (press is not null) Tick();
-            await prices.OpenMarket(marketKeys.Keys);
+            await open();
         }
         catch (Exception e) { Say(e.Message); }
         finally { copying = keepClear = false; }
@@ -492,6 +503,7 @@ class App : ApplicationContext
         timer.Stop();
         hourly.Stop();
         foreach (var (keys, _) in hotkeys) keys.Dispose();
+        jewelKeys.Dispose();
         prices.Dispose();
         stash.Dispose();
         ritual.Dispose();

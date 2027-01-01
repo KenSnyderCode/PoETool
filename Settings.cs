@@ -45,6 +45,14 @@ class Settings
     public bool RitualPrices { get; set; } = true;
     public int RitualFrom { get; set; } = RitualStops.Usual;
 
+    /// Whether what is still being tried out is there as well: see Experimental. Its hotkey, and what the player chose last for timeless
+    /// jewels: the socket, what they want from each kind of jewel, and the notables they do not take.
+    public bool Experiments { get; set; }
+    public string JewelHotkey { get; set; } = Hotkey.Name(Hotkey.JewelDefault);
+    public int JewelSocket { get; set; }
+    public Dictionary<string, List<string>> JewelWanted { get; set; } = [];
+    public List<int> JewelSkipped { get; set; } = [];
+
     /// The day the prices were last fetched from where GitHub counts it: see FilterUpdater.
     public string PricesCounted { get; set; } = "";
 

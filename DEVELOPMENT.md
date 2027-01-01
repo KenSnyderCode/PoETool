@@ -9,7 +9,9 @@ installation beside the real one.
 - Tray icon: double-click for settings, right-click to quit or open the debug folder. With "Keep screenshots"
   ticked, that folder holds full game screenshots of the last 20 reads
 - Names for the price check after a patch: `python tools/build_trade.py`. Tests without the game or the trade site,
-  see `PriceTest.cs`: `--trade`, `--sums`, `--spot`, `--panel`, `--live`, `--limits`, `--travel`, `--stash`, `--ritual`, `--runes`, `--market`, `--sounds`, `--scale`, `--hotkey`
+  see `PriceTest.cs`: `--trade`, `--sums`, `--spot`, `--panel`, `--live`, `--limits`, `--travel`, `--stash`, `--ritual`, `--runes`, `--market`, `--timeless`, `--sounds`, `--scale`, `--hotkey`
+- The passive tree for timeless jewels after a patch: `python tools/build_timeless.py 1_0`, with the newest version of Path of
+  Building's tree, then `--timeless` to compare with its tables
 - Explanations of underlined words after a patch: `python tools/build_keywords.py`
 - Pictures for the prices at a ritual, after a new league: `python tools/build_pictures.py folder` (needs Pillow)
 - Refresh weights after a patch: `python tools/build_weights.py`, then `run.cmd`
@@ -40,6 +42,8 @@ the price check: `PriceCheck.cs` from hotkey to window, `TradeItem.cs` and `Trad
 `FilterMaker.cs` and `TradeFilters.cs` what to search for, `TooltipSpot.cs` finds the lines on the screen,
 `TradeSite.cs` searches, `PriceView.cs` draws, `OfferCard.cs` shows a whole offer, `GoodsView.cs` has the prices of currency, `PanelView.cs` what both
 look like, `PricePanel.cs` is the window, `TradeBrowser.cs` travels to hideouts,
+timeless jewels: `Timeless.cs` works out what they do, `TimelessView.cs` shows it, `JewelSearch.cs` looks for the best ones on the trade site;
+they are behind the switch in `Experimental`, which is grey when `Any` is false,
 the stash search: `StashSearch.cs` makes the regular expressions, `StashSpot.cs` sees whether the stash is open and on which tab, `StashViews.cs` draws the
 buttons and the list, `StashHelper.cs` shows them and fills in the search box,
 `DarkWindow.cs` the look of both windows, `Startup.cs` starting with Windows.

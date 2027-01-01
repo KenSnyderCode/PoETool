@@ -59,15 +59,25 @@ partial class PriceView : PanelView
     /// The pictures of the items and currencies, which come after the results.
     public Task Pictures { get; private set; } = Task.CompletedTask;
 
+    /// Whether this is a timeless jewel that PoETool can tell more about.
+    public bool IsTimeless { get; init; }
+    /// For a search for the best numbers of one, instead of an item.
+    private readonly JewelSearch? jewels;
+
     public override bool IsMoving => stage == Stage.Busy;
 
     /// `screen` is the game's picture with the item on it, `spot` where; without one there is only the strip.
-    public PriceView(TradeItem item, TradeData data, Bitmap screen, TooltipSpot? spot, Point mouse, TradeSite site, CurrencyPictures logos, Prices prices, string fontPath) : base(screen.Size, logos, fontPath)
+    public PriceView(TradeItem item, TradeData data, Bitmap screen, TooltipSpot? spot, Point mouse, TradeSite site, CurrencyPictures logos, Prices prices, string fontPath, JewelSearch? jewels = null) : base(screen.Size, logos, fontPath)
     {
         (this.item, this.data, this.spot, this.mouse, this.site, league, rates) = (item, data, spot, mouse, site, prices.League, Rates.From(prices));
         this.prices = prices;
-        presets = TradePreset.For(item, data);
-        tab = presets[0];
+        this.jewels = jewels;
+        if (jewels is not null) (tab, presets) = (jewels.Start(site.Login is { IsOn: true }), jewels.Presets);
+        else
+        {
+            presets = TradePreset.For(item, data);
+            tab = presets[0];
+        }
         FindUsual();
         if (spot is not null)
         {
@@ -267,6 +277,14 @@ partial class PriceView : PanelView
         catch (Exception e)
         {
             if (search != mine || mine.IsCancellationRequested) return;
+            if (e is TooComplexException && jewels?.Smaller(tab) is { } less)
+            {
+                Use(less);
+                (stage, message, result) = (Stage.Failed, "The trade site takes fewer numbers at once right now. Try again with these.", null);
+                needsLogin = e is TooComplexException { SignedIn: false } && site.Login is { IsOn: false };
+                Change();
+                return;
+            }
             needsLogin = e is TooComplexException { SignedIn: false } && site.Login is not null;
             (stage, message, result) = (Stage.Failed, e is TradeSiteException ? e.Message : "The trade site gave an answer PoETool does not understand.", null);
         }
@@ -282,6 +300,9 @@ partial class PriceView : PanelView
             Change();
         }
     }
+
+    /// Other numbers of jewels to search for.
+    private void Use(TradePreset other) => (presets, tab, stage, result, first, Offer) = (jewels!.Presets, other, Stage.Ready, null, 0, -1);
 
     private async Task LoadPictures(SearchResult found)
     {
@@ -418,6 +439,12 @@ partial class PriceView : PanelView
             DrawPin(g, width, 6, drawn: false);
             y += 14;
             foreach (var line in new[] { chosen is null ? item.Name : "", item.Base }.Where(t => t != "").Distinct()) { Centred(g, line, 27, item.IsUnique ? Unique : item.IsGem ? Gem : Gold, y + 15); y += 31; }
+            if (jewels is not null)
+            {
+                y += 4;
+                foreach (var line in Wrap(g, jewels.Where, 19, width - 60).Concat(Wrap(g, jewels.Shown(tab), 19, width - 60))) { Centred(g, line, 19, Pale, y + 12); y += 24; }
+                y += 4;
+            }
         }
 
         if (IsChoosing) return DrawBottom(g, DrawChoices(g, y));
@@ -440,8 +467,16 @@ partial class PriceView : PanelView
         y = DrawTabs(g, y);
         y = DrawTerms(g, y + 7);
         y = Rule(g, y);
+        if (IsTimeless) y = DrawButton(g, y, "What it changes on your tree", ShowJewels, "jewels") + 4;
         y = DrawUsual(g, y);
         y = DrawResults(g, y, time, rows);
+        if (jewels is not null)
+        {
+            if (stage == Stage.Done && jewels.HasNext(tab)) y = DrawButton(g, y, jewels.NextText(tab), () => { Use(jewels.Next(tab)); _ = Search(); }, "next") + 4;
+            Centred(g, "Back to the jewels", 18, Hover == "jewels" ? Gold : Hint, y + 14);
+            Spots.Add(new(new(width / 2 - 90, y, 180, 28), ShowJewels, Id: "jewels"));
+            y += 30;
+        }
         return DrawEnd(g, y, OpenSite);
     }
 
@@ -627,7 +662,8 @@ partial class PriceView : PanelView
 
     private float DrawTabs(Graphics g, float y)
     {
-        const float Between = 64;
+        // Closer together when there are many.
+        float names = presets.Sum(p => Width(g, p.Name, 23)), Between = presets.Count < 2 ? 64 : Math.Min(64, (width - 50 - names) / (presets.Count - 1));
         float x = (width - presets.Sum(p => Width(g, p.Name, 23)) - Between * (presets.Count - 1)) / 2;
         foreach (var p in presets)
         {
@@ -685,6 +721,7 @@ partial class PriceView : PanelView
     {
         bool tryIt = site.Login is { IsOn: false, Exists: true };
         site.Login!.TurnOn();
+        if (jewels is not null) Use(jewels.Bigger(tab));
         if (tryIt) _ = Search(); else SignIn();
     }
 
@@ -721,8 +758,8 @@ partial class PriceView : PanelView
         var offers = result!.Offers;
         if (offers.Count == 0)
         {
-            Centred(g, result.Total > 0 ? "None of the cheapest offers fits" : "Nobody sells one like it", 22, Dim(Gold), y + 17);
-            Centred(g, "Untick something, or lower a number with the mouse wheel", 17, Dim(Hint), y + 42);
+            Centred(g, result.Total > 0 ? "None of the cheapest offers fits" : jewels is not null ? "Nobody sells one of these" : "Nobody sells one like it", 22, Dim(Gold), y + 17);
+            Centred(g, jewels is not null ? "Try the next numbers, or want something else" : "Untick something, or lower a number with the mouse wheel", 17, Dim(Hint), y + 42);
             return y + 56;
         }
 
@@ -756,8 +793,13 @@ partial class PriceView : PanelView
             if (ItemPictures.Get(o.Icon) is { } icon) DrawItem(g, icon, 52, middle, 72, ListRow - 4, opacity);
             Piece(g, (o.Price, o.Currency == "divine" ? Rgb(0x9fd4ff) : Rgb(0xecd096), 22f), priceEnd - Width(g, o.Price.Shown, 22), middle, Dim, opacity);
             if (o.Times > 1) Text(g, "× " + o.Times, 20, ink, priceEnd + 46, middle);
-            float level = Text(g, "Level ", 20, Dim(Quiet), width * 0.49f, middle);
-            level = Text(g, (item.IsGem ? o.Item.GemLevel : o.Item.ItemLevel).ToString(), 20, ink, level, middle);
+            float level = Text(g, jewels is not null ? "No. " : "Level ", 20, Dim(Quiet), width * (jewels is not null ? 0.42f : 0.49f), middle);
+            if (jewels?.On(o.Item) is { } number)
+            {
+                level = Text(g, number.Number, 20, ink, level, middle);
+                if (number.Hits != "") Text(g, " · " + number.Hits, 20, Dim(Rising), level, middle);
+            }
+            else level = Text(g, (item.IsGem ? o.Item.GemLevel : o.Item.ItemLevel).ToString(), 20, ink, level, middle);
             if (item.IsGem && o.Item.Quality > 0) Text(g, $" · {o.Item.Quality}%", 20, ink, level, middle);
             var (age, ago) = (Age(DateTimeOffset.UtcNow - o.Since), " ago");
             float x = width - 24 - Width(g, age + ago, 20);
@@ -774,7 +816,7 @@ partial class PriceView : PanelView
 
         if (stage == Stage.Done)
         {
-            Centred(g, item.IsGem ? "Point at one to see all of it" : "Point at one to see all of it, and its rolls on your item", 18, Hint, y + 14);
+            Centred(g, item.IsGem || jewels is not null ? "Point at one to see all of it" : "Point at one to see all of it, and its rolls on your item", 18, Hint, y + 14);
             y += 26;
         }
         g.Restore(before);

@@ -67,6 +67,9 @@ abstract class PanelView : IDisposable
     }
 
     protected void Change() => Changed?.Invoke();
+    /// To what timeless jewels do.
+    public event Action? JewelsWanted;
+    protected void ShowJewels() => JewelsWanted?.Invoke();
     protected void Close() => CloseWanted?.Invoke();
     protected void Open(string link) => OpenWanted?.Invoke(link);
     protected void SignIn() => SignInWanted?.Invoke();
@@ -276,16 +279,16 @@ abstract class PanelView : IDisposable
         if (on) g.FillPolygon(gold, Shape(size / 2));
     }
 
-    protected float DrawButton(Graphics g, float y, string text, Action? click = null)
+    protected float DrawButton(Graphics g, float y, string text, Action? click = null, string id = "go")
     {
         float w = Width(g, text, 22) + 68, h = 36;
         var area = new RectangleF((PanelWidth - w) / 2, y + 2, w, h);
-        bool over = Hover == "go";
+        bool over = Hover == id;
         using (var fill = new LinearGradientBrush(area, Rgb(over ? 0x6b5123 : 0x4a3818), Rgb(over ? 0x33250f : 0x221809), 90)) g.FillRectangle(fill, area);
         using (var inner = new Pen(Color.FromArgb(72, LineBright))) g.DrawRectangle(inner, area.X + 2, area.Y + 2, w - 4, h - 4);
         using (var border = new Pen(Line)) g.DrawRectangle(border, area);
         Text(g, text, 22, Rgb(0xffe9b8), area.X + 34, area.Y + h / 2);
-        Spots.Add(new(area, click ?? (() => _ = Search()), Id: "go"));
+        Spots.Add(new(area, click ?? (() => _ = Search()), Id: id));
         return y + h + 4;
     }
 

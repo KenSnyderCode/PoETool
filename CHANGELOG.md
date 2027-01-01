@@ -2,6 +2,11 @@
 
 PoETool shows this list in its settings window. One short line for each change.
 
+## 0.1.18 (January 1)
+- Settings: a new "Experimental features" switch, off by default, for trying things that may still have mistakes.
+- Experimental: see what a timeless jewel changes around your jewel socket. Press Alt+J, or price check the jewel.
+- Experimental: pick the passives you want, get the best jewel numbers for your socket, and search trade for them.
+
 ## 0.1.17 (December 31)
 - Price check for skill and support gems, by level, quality and sockets.
 - Price check: search for totals, whatever the type, like damage to attacks, damage as extra and all attributes.

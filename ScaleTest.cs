@@ -30,7 +30,7 @@ static class ScaleTest
                 var filter = new FilterUpdater(settings);
                 if (Directory.Exists(game)) { FilterUpdater.GameFolder = game; filter.TurnOn(); }
                 using DarkWindow window = name == "intro" ? new IntroWindow(true, "Ctrl + B", font) { Hidden = true }
-                    : new SettingsWindow([(Hotkey.ForCraft(settings), App.CraftLabel), (Hotkey.ForPrices(settings), App.PriceLabel), (Hotkey.ForMarket(settings), App.MarketLabel)], settings, filter, new Updater(), new TradeBrowser(), font) { Hidden = true };
+                    : new SettingsWindow([(Hotkey.ForCraft(settings), App.CraftLabel), (Hotkey.ForPrices(settings), App.PriceLabel), (Hotkey.ForMarket(settings), App.MarketLabel)], Hotkey.ForJewels(settings), settings, filter, new Updater(), new TradeBrowser(), font) { Hidden = true };
                 // Not the window and the parts that fill it: those stop at the size of the screen.
                 List<Rectangle> Parts() => [.. All(window).Where(c => c is Button or CheckBox or System.Windows.Forms.Label).Where(c => c.Parent is not SoundsPanel).Select(c => c.Bounds)];
                 bool Are(float large) => Parts().Zip(normal[name]).All(p => Math.Abs(p.First.Width - p.Second.Width * large) <= 2 && Math.Abs(p.First.Height - p.Second.Height * large) <= 2

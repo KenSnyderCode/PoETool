@@ -5,7 +5,7 @@ namespace PoETool;
 /// A key combination that works while the game is in front, and is left alone everywhere else.
 class Hotkey : NativeWindow, IDisposable
 {
-    public const Keys CraftDefault = Keys.Control | Keys.B, PriceDefault = Keys.Control | Keys.D, MarketDefault = Keys.Alt | Keys.M;
+    public const Keys CraftDefault = Keys.Control | Keys.B, PriceDefault = Keys.Control | Keys.D, MarketDefault = Keys.Alt | Keys.M, JewelDefault = Keys.Alt | Keys.J;
     private const int WM_HOTKEY = 0x312, NoRepeat = 0x4000;
 
     private readonly Action<string> save;
@@ -46,6 +46,7 @@ class Hotkey : NativeWindow, IDisposable
     public static Hotkey ForCraft(Settings settings) => new(settings.CraftHotkey, CraftDefault, name => { settings.CraftHotkey = name; settings.Save(); });
     public static Hotkey ForPrices(Settings settings) => new(settings.PriceHotkey, PriceDefault, name => { settings.PriceHotkey = name; settings.Save(); });
 
+    public static Hotkey ForJewels(Settings settings) => new(settings.JewelHotkey, JewelDefault, name => { settings.JewelHotkey = name; settings.Save(); });
     public static Hotkey ForMarket(Settings settings) => new(settings.MarketHotkey, MarketDefault, name => { settings.MarketHotkey = name; settings.Save(); });
 
     /// Whether these keys, pressed in one of our own windows, are the hotkey. Alt can be down as well, but one with Alt needs it:

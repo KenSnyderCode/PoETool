@@ -62,6 +62,13 @@ Headhunter can look and sound like the best drops.
 Click the search box in your stash or a shop and you get a list of common searches to click instead of writing regex.
 The waystone tab gets buttons for rarity, pack size, corrupted and so on.
 
+### Experimental: timeless jewels
+
+Turn on "Experimental features" in the settings, then press Alt+J, or price check a timeless jewel and click "What it changes
+on your tree". Pick your jewel socket to see what each notable turns into, or pick what you want and get the best numbers for
+that socket. It's worked out on your PC; the trade site is only asked when you click to search it. It may still have mistakes,
+so check it in the game before you spend a lot.
+
 You can change the hotkeys and turn most of this off in the settings (double-click the tray icon).
 
 ## Privacy
@@ -84,8 +91,9 @@ If you want to build it or see how it works, read [DEVELOPMENT.md](DEVELOPMENT.m
 - [poe2db](https://poe2db.tw) and [Craft of Exile](https://www.craftofexile.com) for the mod weights
 - [poe.ninja](https://poe.ninja) for the prices
 - [Exiled Exchange 2](https://github.com/Kvan7/Exiled-Exchange-2) for the price check data
+- [Path of Building](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2) for the passive tree and how timeless jewels work
 - [RePoE](https://github.com/repoe-fork/repoe-fork) for the keyword explanations
 
-NeverSink's filters and the Exiled Exchange 2 data are MIT licensed; the licences are in `data`. The fonts are Mate and Mate SC (SIL Open Font License).
+NeverSink's filters and the data from Exiled Exchange 2 and Path of Building are MIT licensed; the licences are in `data`. The fonts are Mate and Mate SC (SIL Open Font License).
 
 This product isn't affiliated with or endorsed by Grinding Gear Games in any way.

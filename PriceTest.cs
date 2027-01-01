@@ -117,6 +117,13 @@ static class PriceTest
                 File.WriteAllLines(Path.Combine(priced, "runes.txt"), Runes(Data(), books, priced, font));
                 return 0;
 
+            // PoETool --timeless folder out: what timeless jewels do, against the tables Path of Building comes with (its zips unpacked, as
+            // ht.bin and uh.bin) and against what was seen in the game, and pictures of the window. The folder also has jewel.item,
+            // screen.png, and search.json and fetch.json in place of the trade site. Out is a folder.
+            case ["--timeless", var tables, var jewels]:
+                File.WriteAllLines(Path.Combine(Directory.CreateDirectory(jewels).FullName, "timeless.txt"), TimelessTest(Data(), home, tables, jewels, font).GetAwaiter().GetResult());
+                return 0;
+
             // PoETool --hotkey out.txt: what a game that reads the keys themselves sees of a hotkey that is held. With F23, which nobody has.
             case ["--hotkey", var held]:
                 File.WriteAllLines(held, HotkeyTest.Run());
@@ -538,7 +545,7 @@ static class PriceTest
         Check("and with another sound for the best, like that", Enumerable.Range(0, plain.Length).All(l => Changed(l).Any(c => c.Now == mine && c.Block.Contains("\"Heavy Belt\"") && c.Block.Contains("Rarity Unique"))));
 
         var updater = new Updater();
-        using (var window = new SettingsWindow([(Hotkey.ForCraft(settings), App.CraftLabel), (Hotkey.ForPrices(settings), App.PriceLabel), (Hotkey.ForMarket(settings), App.MarketLabel)], settings, filter, updater, new TradeBrowser(), font) { Hidden = true })
+        using (var window = new SettingsWindow([(Hotkey.ForCraft(settings), App.CraftLabel), (Hotkey.ForPrices(settings), App.PriceLabel), (Hotkey.ForMarket(settings), App.MarketLabel)], Hotkey.ForJewels(settings), settings, filter, updater, new TradeBrowser(), font) { Hidden = true })
         {
             window.ShowSounds(true);
             Program.Photograph(window, Path.Combine(folder, "panel.png"));
@@ -752,6 +759,193 @@ static class PriceTest
             }
             Save(step.Split(':')[0]);
         }
+    }
+
+    private static async Task<List<string>> TimelessTest(TradeData data, string home, string folder, string output, string font)
+    {
+        var lines = new List<string>();
+        void Check(string what, bool good) => lines.Add((good ? "ok     " : "WRONG  ") + what);
+        var timeless = Timeless.Load(Path.Combine(home, "data", "timeless.json"));
+        foreach (var (kind, name) in timeless.Kinds.Zip(["ht.bin", "uh.bin"]))
+        {
+            // "TJL2", the kind, the first and the last number, the names of the replacements, the sockets with their notables, and then
+            // for each of those what every number makes of it.
+            var b = File.ReadAllBytes(Path.Combine(folder, name));
+            int p = 4;
+            int Small() => b[p++];
+            int Large() { p += 2; return b[p - 2] | b[p - 1] << 8; }
+            bool same = Small() == kind.Kind && Large() == kind.First && Large() == kind.Last;
+            int pool = Small();
+            for (int i = 0; i < pool; i++) { int length = Small(); p += length; }
+            Check($"{kind.Name}: numbers {kind.First} to {kind.Last}, {pool} replacements", same && pool == kind.Pool.Length);
+            var sockets = new List<(int Id, int[] Notables)>();
+            for (int count = Small(); count > 0; count--) { int id = Large(), n = Small(); sockets.Add((id, [.. Enumerable.Range(0, n).Select(_ => Large())])); }
+            long right = 0, wrong = 0, only = 0;
+            var clock = Stopwatch.StartNew();
+            foreach (var (id, notables) in sockets)
+            {
+                var socket = timeless.Sockets.Single(s => s.Id == id);
+                var table = timeless.Table(kind, socket);
+                foreach (var notable in notables)
+                {
+                    int at = Array.IndexOf(socket.Near, notable);
+                    // Those that only an anointment gives are not on the tree.
+                    if (at < 0) only++;
+                    else for (int n = 0; n < kind.Count; n++) if (table[n * socket.Near.Length + at] + 1 == b[p + n]) right++; else wrong++;
+                    p += kind.Count;
+                }
+            }
+            Check($"{kind.Name}: {right:N0} results the same as Path of Building's, {wrong} different, {only} notables left out, {clock.ElapsedMilliseconds} ms", wrong == 0 && right > 4_000_000 && p == b.Length && sockets.Count == timeless.Sockets.Length);
+        }
+
+        // Written down by a player with the Heroic Tragedy 6790, in https://github.com/Eucelia/poe2-timeless-jewel-cracking.
+        var heroic = timeless.Kinds[0];
+        var spot = timeless.Sockets.Single(s => s.Id == 21984);
+        foreach (var (old, became) in new[] { (4810, "Survival Plan"), (26563, "Steel Bastion"), (43633, "Oaken Form"), (41394, "Fiery Leadership"), (36623, "Fiery Leadership"), (35564, "Born of Middengard"), (2335, "Natural Energies"), (16466, "Fight as One"), (8831, "Wrest Control") })
+            Check($"seen in the game: {old} became {became}", heroic.Pool[Timeless.Pick(heroic, old, 17962)].Name == became);
+        Check("the number 6790 in that player's socket", Timeless.Hidden(heroic, 6790, spot) == 17962);
+
+        // For another program to compare: where the extra modifiers go.
+        var hate = timeless.Kinds[1];
+        File.WriteAllLines(Path.Combine(output, "overrides.txt"), timeless.Sockets.Where(s => s.Sure).SelectMany(s => Enumerable.Range(0, 200).Select(i =>
+        {
+            uint hidden = Timeless.Hidden(hate, hate.First + i * 101, s);
+            var (a, c) = (hate.Overrides[i % 25], hate.Overrides[(i * 7 + 3) % 25]);
+            return $"{s.Id} {hidden} {a.Hash} {c.Hash} {string.Join(" ", Timeless.Place(s, hidden, [a, c]).Select(o => $"{o.Key}:{o.Value.Hash}"))}";
+        })));
+
+        var copied = File.ReadAllText(Path.Combine(folder, "jewel.item"));
+        var read = timeless.Read(copied);
+        Check($"the copied text: {read?.Kind.Name} {read?.Number} {read?.Leader?.Name}", read is { Number: 6790, Leader.Name: "Vorana", Overrides.Length: 0 } && read.Kind == heroic);
+        Check("the trade data reads the number as well", Timeless.NumberOn(TradeItem.Parse(copied, data)) == 6790);
+        var made = timeless.Read("Glorifying the defilement of 12000(79-30977) souls in tribute to Kurgal(Amanamu-Ulaman)\r\nPassives in radius are Conquered by the Abyssals\r\nOne Conquered Notable Passive Skill becomes Deep Venom\r\nOne Conquered Notable Passive Skill becomes Certain Hand (desecrated)");
+        Check($"one with two extra modifiers: {string.Join(", ", made?.Overrides.Select(o => o.Name) ?? [])}", made is { Number: 12000, Leader.Name: "Kurgal", Overrides: [{ Name: "Deep Venom" }, { Name: "Certain Hand" }] } && made.Kind == hate);
+        Check("another jewel is none", timeless.Read("Item Class: Jewels\nRarity: Rare\n+12 to maximum Life") is null);
+
+        // Against looking at every number the slow way.
+        foreach (var (kind, wanted) in new[] { (heroic, new HashSet<string> { "Steel Bastion", "Fiery Leadership", "Oaken Form" }), (hate, ["Fast Rot", "Cruel Strength"]) })
+        {
+            var skipped = spot.Near[2];
+            var clock = Stopwatch.StartNew();
+            var found = timeless.Find(kind, spot, n => n != skipped, wanted);
+            var slow = Enumerable.Range(kind.First, kind.Count).Select(n => (n, Hits: spot.Near.Where(x => x != skipped).Count(x => wanted.Contains(kind.Pool[Timeless.Pick(kind, x, Timeless.Hidden(kind, n, spot))].Name)))).Where(x => x.Hits > 0).OrderByDescending(x => x.Hits).ToList();
+            Check($"{kind.Name}: best is {found[0]}, {found.Count} numbers", found.Count == slow.Count && found.Zip(slow).All(f => f.First.Hits == f.Second.Hits) && slow.ToDictionary(s => s.n, s => s.Hits) is var all && found.All(f => all[f.Number] == f.Hits));
+        }
+
+        // What goes to the trade site.
+        var numbers = new JewelSearch(timeless, heroic, spot, timeless.Find(heroic, spot, _ => true, new HashSet<string> { "Steel Bastion" }), spot.Near.Length, null);
+        int Asked(TradePreset t) => t.Request()["query"]!["stats"]!.AsArray().Sum(g => g!["filters"]!.AsArray().Count);
+        var tab = numbers.Start(login: false);
+        Check($"anyone: {Asked(tab)} at once", Asked(tab) == 15 && tab.Name == "Anyone");
+        Check($"one leader: {Asked(numbers.Presets[0])} at once", Asked(numbers.Presets[0]) == 15 && numbers.Presets[0].Name == "Vorana");
+        string First(TradePreset t) => t.Request()["query"]!["stats"]![1]!["filters"]![0]!.ToJsonString();
+        var next = numbers.Next(numbers.Presets[0]);
+        Check($"the next ones start at {numbers.From + 1}: {First(next)}", numbers.From == 15 && next.Name == "Vorana" && First(next) != First(tab));
+        next = numbers.Smaller(next)!;
+        Check($"fewer when the site wants that: {Asked(next)}, from the same one", Asked(next) == 7 && numbers.From == 15);
+        Check("more with a login", Asked(numbers.Bigger(next)) == 45);
+        File.WriteAllText(Path.Combine(output, "request.json"), tab.Request().ToJsonString(new() { WriteIndented = true }));
+
+        // And what it looks like.
+        using var screen = Load(Path.Combine(folder, "screen.png"));
+        var logos = new CurrencyPictures(data.Currencies, Path.Combine(folder, "currency"));
+        var settings = new Settings();
+        var state = new JewelState(timeless);
+        JewelSearch? search = null;
+        int pictures = 0;
+        void Save(PanelView view, string name)
+        {
+            using var picture = view.Draw(0.3, out var corner);
+            using var whole = (Bitmap)screen.Clone();
+            using (var g = Graphics.FromImage(whole)) g.DrawImage(picture, new Rectangle(corner, picture.Size));
+            whole.Save(Path.Combine(output, $"{pictures++:00}-{name}.png"));
+        }
+        float scale = TooltipSpot.Scale(screen.Height);
+        using (var view = new TimelessView(state, settings, screen.Size, logos, font))
+        {
+            view.NumbersWanted += n => search = n;
+            Point At(string id) { using var _ = view.Draw(0, out var __); return view.Middle(id) is var m ? new((int)(m.X * scale), (int)(m.Y * scale)) : default; }
+            async Task Click(string id) { view.Click(At(id)); await view.Finding; }
+            void Write(string text) { foreach (var c in text) view.Type(c); }
+            Save(view, "first");
+            view.Move(At("s" + spot.Id));
+            Save(view, "socket");
+            await Click("s" + spot.Id);
+            Save(view, "picked");
+            foreach (var want in new[] { "Steel Bastion", "Fiery Leadership" })
+            {
+                await Click("boxWords");
+                Write(want);
+                await Click("w" + want);
+            }
+            await Click("boxWords");
+            Write("\b");
+            view.FinishTyping();
+            Save(view, "found");
+            int before = view.Found.Count;
+            await Click("n" + spot.Near[0]);
+            Check($"a notable that does not count: {before} numbers, then {view.Found.Count}", view.Found.Count < before && settings.JewelSkipped.Count == 1);
+            await Click("n" + spot.Near[0]);
+            await Click("boxWords");
+            Write("cold");
+            Save(view, "words");
+            view.FinishTyping();
+            var best = view.Found[0];
+            await Click("f" + best.Number);
+            Check($"a click on a number shows it: {state.Number}, {view.Lines.Count(l => l.EndsWith("Steel Bastion") || l.EndsWith("Fiery Leadership"))} of {best.Hits}", state is { Finding: false } && state.Number == best.Number && view.Lines.Count(l => l.EndsWith("Steel Bastion") || l.EndsWith("Fiery Leadership")) == best.Hits);
+            Save(view, "check");
+            await Click("boxNumber");
+            Write("6790");
+            view.FinishTyping();
+            view.Move(At("n4810"));
+            Save(view, "typed");
+            lines.AddRange(view.Lines.Select(l => "       6790: " + l));
+            await Click("boxNumber");
+            Write("50");
+            view.FinishTyping();
+            Save(view, "no such number");
+            // The fullest socket, the other jewel, and one with keystones.
+            await Click("Undying Hate");
+            await Click("s" + timeless.Sockets.MaxBy(s => s.Near.Length)!.Id);
+            state.Take(made!);
+            Save(view, "fullest");
+            var keystone = timeless.Sockets.Where(s => s.Sure && s.Keystones.Length > 0).MaxBy(s => s.Near.Length)!;
+            await Click("s" + keystone.Id);
+            Save(view, "keystone");
+            await Click("Kurgal");
+            Save(view, "leader gone");
+            view.Wheel(At("n" + keystone.Near[^1]), -3);
+            Save(view, "scrolled");
+            await Click("Heroic Tragedy");
+            await Click("Find a jewel");
+            await Click("trade");
+            Check("the button asks for the search", search is not null);
+            // No text over another or outside is for a person to see; that everything can be clicked is not.
+            foreach (var s in timeless.Sockets)
+            {
+                await Click("s" + s.Id);
+                if (settings.JewelSocket != s.Id) Check($"the socket {s.Id} can be clicked", false);
+            }
+        }
+        File.Delete(Path.Combine(folder, "asked.txt"));
+        using var site = new TradeSite(data, new Pretend(folder));
+        using (var offers = new PriceView(search!.Item, data, screen, null, new(screen.Width / 2, screen.Height / 2), site, logos, Known, font, search))
+        {
+            Save(offers, "trade");
+            await offers.Search();
+            await offers.Pictures;
+            Save(offers, "offers");
+        }
+        Check("one search for one click", File.ReadLines(Path.Combine(folder, "asked.txt")).Count(l => l.StartsWith("POST")) == 1);
+
+        var item = TradeItem.Parse(copied, data);
+        using (var price = new PriceView(item, data, screen, null, new(screen.Width / 2, screen.Height / 2), site, logos, Known, font) { IsTimeless = true })
+        {
+            bool wanted = false;
+            price.JewelsWanted += () => wanted = true;
+            Save(price, "price");
+        }
+        return lines;
     }
 
     private static async Task Travels(TradeData data, string folder, List<string> said)

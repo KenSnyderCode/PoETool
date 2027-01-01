@@ -101,6 +101,65 @@ class PriceCheck(string home, string fontPath, Settings settings, TradeBrowser b
         _ = view.Search();
     }
 
+    private JewelState? jewels;
+
+    /// Opens what timeless jewels do. `key` is the hotkey that opened it, which closes it as well.
+    public async Task OpenJewels(Keys key)
+    {
+        if (panel is not null) { panel.Close(); return; }
+        if (Native.GameArea() is not { } game) return;
+        var window = Native.FrontWindow;
+        await PrepareJewels();
+        if (Native.FrontWindow != window || panel is not null) return;
+        ShowJewels(game, window, key);
+    }
+
+    private async Task PrepareJewels()
+    {
+        jewels ??= new(await Task.Run(() => Timeless.Load(Path.Combine(home, "data", "timeless.json"))));
+        data ??= await Task.Run(() => TradeData.Load(Path.Combine(home, "data", "trade.json")));
+    }
+
+    /// A panel that is open already closes when this one gets the keyboard.
+    private void ShowJewels(Rectangle game, nint window, Keys key)
+    {
+        logos ??= new CurrencyPictures(data!.Currencies, Path.Combine(Installation.Home, "currency"));
+        var view = new TimelessView(jewels!, settings, game.Size, logos, fontPath);
+        var made = Made(view, game, window, key);
+        view.NumbersWanted += numbers => made.BeginInvoke(() => SearchJewels(numbers, game, window, key));
+        Show(made);
+    }
+
+    /// The click that leads here is the click for the first search.
+    private void SearchJewels(JewelSearch numbers, Rectangle game, nint window, Keys key)
+    {
+        using var nothing = new Bitmap(game.Width, game.Height);
+        var view = new PriceView(numbers.Item, data!, nothing, null, new(game.Width / 2, game.Height / 2), Site(), logos!, FilterUpdater.NewestPrices(), fontPath, numbers) { Travels = settings.TravelByClick };
+        var made = Made(view, game, window, key);
+        Connect(made);
+        view.JewelsWanted += () => made.BeginInvoke(() => ShowJewels(game, window, key));
+        Show(made);
+        economy ??= new Economy(data!);
+        _ = view.Follow(economy);
+        _ = view.Search();
+    }
+
+    private TradeSite Site() => site ??= new TradeSite(data!, log: Path.Combine(Installation.Home, "trade-log.txt")) { Login = new BrowserLogin(settings, browser) };
+
+    private void Connect(PricePanel made)
+    {
+        made.TravelWanted += async (page, offer) =>
+        {
+            try { if (await browser.Travel(page, offer) is { } trouble) say(trouble); }
+            catch (Exception e) { say(e.Message); }
+        };
+        made.SignInWanted += async () =>
+        {
+            try { if (await browser.SignIn() is { } trouble) say(trouble); }
+            catch (Exception e) { say(e.Message); }
+        };
+    }
+
     private PricePanel Made(PanelView view, Rectangle game, nint window, Keys key)
     {
         var made = panel = new PricePanel(view, game, window, key);
@@ -154,13 +213,18 @@ class PriceCheck(string home, string fontPath, Settings settings, TradeBrowser b
                 if (item.IsGem && settings.KeepReads) App.KeepRead(screen, [.. log, $"mouse {mouse}", text]);
                 return (null, item, spot);
             });
-            site ??= new TradeSite(data!, log: Path.Combine(Installation.Home, "trade-log.txt")) { Login = new BrowserLogin(settings, browser) };
+            JewelText? jewel = null;
+            if (settings.Experiments && item is { IsUnique: true, Base: "Timeless Jewel" })
+            {
+                await PrepareJewels();
+                jewel = jewels!.Timeless.Read(text);
+            }
             logos ??= new CurrencyPictures(data!.Currencies, Path.Combine(Installation.Home, "currency"));
             // The player may have gone elsewhere in the meantime.
             if (Native.FrontWindow != window) return null;
             economy ??= new Economy(data!);
             PanelView view = goods is not null ? new GoodsView(goods, data!, screen.Size, mouse, economy, logos, prices, fontPath)
-                : new PriceView(item!, data!, screen, spot, mouse, site, logos, prices, fontPath) { Travels = settings.TravelByClick };
+                : new PriceView(item!, data!, screen, spot, mouse, Site(), logos, prices, fontPath) { Travels = settings.TravelByClick, IsTimeless = jewel is not null };
             var made = Made(view, game, window, key);
             if (view is PriceView { } words)
             {
@@ -168,16 +232,8 @@ class PriceCheck(string home, string fontPath, Settings settings, TradeBrowser b
                 words.Explain(keywords);
                 made.Explain(fontPath, keywords);
             }
-            made.TravelWanted += async (page, offer) =>
-            {
-                try { if (await browser.Travel(page, offer) is { } trouble) say(trouble); }
-                catch (Exception e) { say(e.Message); }
-            };
-            made.SignInWanted += async () =>
-            {
-                try { if (await browser.SignIn() is { } trouble) say(trouble); }
-                catch (Exception e) { say(e.Message); }
-            };
+            Connect(made);
+            if (jewel is not null) view.JewelsWanted += () => made.BeginInvoke(() => { jewels!.Take(jewel); ShowJewels(game, window, key); });
             Show(made);
             if (view is PriceView covered) _ = Uncover(made, covered, game.Location);
             // The price of a stack is no search on the trade site, so it comes by itself.

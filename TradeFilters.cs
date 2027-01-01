@@ -43,6 +43,8 @@ partial class TradeFilter
 
     /// A total that the site adds up for the search: the ids of what counts, and for how much.
     public Dictionary<string, double>? Sum;
+    /// Modifiers with the number each has to have exactly; any one of them will do.
+    public List<(string Id, int Number)>? OneOf;
     /// It gets a line of its own under the item, also when it is about one line of it.
     public bool Below;
 
@@ -256,7 +258,10 @@ partial class TradePreset
                 if (one != picked[0]) continue;
                 f = Added(picked);
             }
-            if (f.Sum is { } sum)
+            if (f.OneOf is { } some)
+                groups.Add(new JsonObject { ["type"] = "count", ["value"] = new JsonObject { ["min"] = 1 }, ["filters"] = new JsonArray([.. some.Select(s => new JsonObject
+                    { ["id"] = s.Id, ["value"] = new JsonObject { ["min"] = s.Number, ["max"] = s.Number } })]) });
+            else if (f.Sum is { } sum)
             {
                 bool any = !f.HasLimit || cheap && f.Sources.Count == 1 && sum.Values.All(v => v == 1);
                 var limits = new JsonObject();

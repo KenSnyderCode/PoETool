@@ -10,6 +10,8 @@ class SettingsWindow : DarkWindow
     private const int Sound = 40;
     /// And of the lines about the stash, rituals and the currency exchange.
     private const int Stash = 84;
+    /// And of the part about what is being tried out.
+    private const int Trial = 138;
 
     /// Sizes at 96 dots per inch: the column with the settings, and what is beside it. That gets the rest of the window.
     private const int Column = 440, Beside = 466, BesideTop = 64, RightEdge = 14, BottomEdge = 22;
@@ -39,7 +41,7 @@ class SettingsWindow : DarkWindow
 
     public event Action? QuitPressed, IntroPressed, UpdatePressed;
 
-    public SettingsWindow(List<(Hotkey Hotkey, string What)> hotkeys, Settings settings, FilterUpdater filter, Updater updater, TradeBrowser browser, string fontPath) : base(fontPath)
+    public SettingsWindow(List<(Hotkey Hotkey, string What)> hotkeys, Hotkey jewels, Settings settings, FilterUpdater filter, Updater updater, TradeBrowser browser, string fontPath) : base(fontPath)
     {
         this.filter = filter;
         this.updater = updater;
@@ -47,7 +49,7 @@ class SettingsWindow : DarkWindow
         Controls.Add(column);
         // Room for hotkeys after the first.
         int more = 44 * (hotkeys.Count - 1);
-        ClientSize = new Size(Column, 584 + more + Sound + Travel + Stash);
+        ClientSize = new Size(Column, 584 + more + Sound + Travel + Stash + Trial);
         AddTitle("PoETool", 24, 18, 392);
         AddText("Hold Alt over an item in Path of Exile 2 to see how rare each modifier is. Keeps running when you close this window.", 24, 60, 392, 44, Soft);
         AddLine(24, 114, 392);
@@ -119,6 +121,16 @@ class SettingsWindow : DarkWindow
         var market = AddCheck("Button for currency prices at the currency exchange", 24, 456 + more, 392, settings.MarketButton);
         market.CheckedChanged += (_, _) => { settings.MarketButton = market.Checked; settings.Save(); };
         more += Stash;
+        AddLine(24, 404 + more, 392);
+        var trial = AddCheck("Experimental features", 24, 414 + more, 392, Experimental.Any && settings.Experiments);
+        trial.Enabled = Experimental.Any;
+        AddText(Experimental.Any ? Experimental.About : Experimental.Nothing, 24, 443 + more, 392, 42, Dim);
+        AddHotkey(jewels, App.JewelLabel, 490 + more);
+        var keys = rows[^1].Button;
+        keys.Enabled = trial.Checked;
+        trial.CheckedChanged += (_, _) => { settings.Experiments = keys.Enabled = trial.Checked; settings.Save(); if (!trial.Checked) Listen(null); };
+        more += Trial;
+        AddLine(24, 394 + more, 392);
         var startup = AddCheck("Start with Windows", 24, 400 + more, 392, Startup.IsOn);
         startup.CheckedChanged += (_, _) => Startup.Set(startup.Checked);
         var keep = AddCheck("Keep screenshots of the last 20 reads, for fixing misreads", 24, 428 + more, 392, settings.KeepReads);
