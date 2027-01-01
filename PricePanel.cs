@@ -20,6 +20,8 @@ class PricePanel : Form
     private nint lender;
     /// While it is dragged: how far its corner is from the mouse.
     private Size? grip;
+    /// Or, when it is something inside that is dragged, where the mouse was last.
+    private Point? pulling;
     private readonly System.Windows.Forms.Timer pointing = new() { Interval = 30 };
 
     public event Action<string, string>? TravelWanted;
@@ -171,6 +173,12 @@ class PricePanel : Form
             Native.SetWindowPos(Handle, 0, game.X + corner.X - view.Inset.X, game.Y + corner.Y - view.Inset.Y, 0, 0, Native.SWP_NOSIZE | Native.SWP_NOACTIVATE | Native.SWP_NOZORDER);
             return;
         }
+        if (pulling is { } last)
+        {
+            view.Pull(new Size(e.X - last.X, e.Y - last.Y));
+            pulling = e.Location;
+            return;
+        }
         view.Move(e.Location);
         Cursor = view.IsClickable(e.Location) ? Cursors.Hand : Cursors.SizeAll;
     }
@@ -188,6 +196,7 @@ class PricePanel : Form
         LendKeyboard();
         if (!grabbed) return;
         popups?.Close();
+        if (view.Holds(e.Location)) { pulling = e.Location; return; }
         // Without the card of an offer beside it.
         view.Move(new Point(-1, -1));
         grip = from;
@@ -206,6 +215,7 @@ class PricePanel : Form
 
     private void LetGo()
     {
+        pulling = null;
         if (grip is null) return;
         grip = null;
         // An offer's card may have to go on the other side now.
@@ -214,7 +224,7 @@ class PricePanel : Form
 
     protected override void OnMouseWheel(MouseEventArgs e)
     {
-        if (grip is null) view.Wheel(e.Location, Math.Sign(e.Delta));
+        if (grip is null && pulling is null) view.Wheel(e.Location, Math.Sign(e.Delta));
     }
 
     protected override bool ProcessCmdKey(ref Message m, Keys pressed)

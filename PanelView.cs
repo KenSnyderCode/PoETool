@@ -160,8 +160,18 @@ abstract class PanelView : IDisposable
         Change();
     }
 
+    /// Whether dragging from here moves something inside of the panel, instead of all of it. Then `Pull` gets how far, for a game 1440 pixels high.
+    public virtual bool Holds(Point at) => false;
+    public virtual void Pull(float x, float y) { }
+    public void Pull(Size by) => Pull(by.Width / Scale, by.Height / Scale);
+
+    /// Where the mouse is in the panel, for a game 1440 pixels high.
+    protected PointF Inside(Point at) => new((at.X - Origin.X) / Scale, (at.Y - Origin.Y) / Scale);
+    protected PointF Pointer;
+
     public void Wheel(Point at, int steps)
     {
+        Pointer = Inside(at);
         var on = At(at, s => s.Wheel is not null);
         if (on is not null) FinishTyping();
         on?.Wheel?.Invoke(steps);

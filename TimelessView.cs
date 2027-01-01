@@ -21,9 +21,9 @@ class JewelState(Timeless timeless)
 /// On the left the passive tree to pick the socket on, and below that what is around it.
 class TimelessView : PanelView
 {
-    private const float Wide = 1080, Left = 22, Map = 470, Top = 124, AroundTop = Top + Map + 34, Around = 330, Right = Left + Map + 30, ListWide = Wide - Right - 22, End = AroundTop + Around + 56;
-    /// How much of the tree goes into the maps, and how far the jewel reaches, in its own units.
-    private const float Half = 13100, Reach = 1260, NearHalf = 1500;
+    private const float Wide = 1080, Left = 22, Map = 470, Top = 124, AroundTop = Top + Map + 52, Around = 330, Right = Left + Map + 30, ListWide = Wide - Right - 22, End = AroundTop + Around + 74;
+    /// How much of the tree goes into the maps, and how far the jewel reaches, in its own units. All of the tree, and room for the names around it.
+    private const float Half = 14300, Closest = 10, Reach = 1260, NearHalf = 1500;
     private const float WantedTop = Top + 44, WantedHigh = 376, FoundTop = WantedTop + WantedHigh + 62, FoundRow = 32;
     private const int FoundRows = 9;
     private static readonly Color Name = Rgb(0xd8c79a), New = Rgb(0xe0813f), Bright = Rgb(0xcfc4ab);
@@ -34,6 +34,10 @@ class TimelessView : PanelView
     private JewelSocket? socket;
     private Bitmap? tree, near;
     private int nearOf;
+    /// How many times larger than all of it the tree is, what is in the middle of its map, and what the picture of it was made for.
+    private float zoom = 1;
+    private PointF middle;
+    private (float, PointF) treeOf;
 
     /// What is typed, and into which of the two boxes: the number or the words to look for.
     private enum Box { None, Number, Words }
@@ -176,7 +180,7 @@ class TimelessView : PanelView
         DrawTree(g);
         DrawAround(g);
         if (state.Finding) DrawFinder(g, time); else DrawCheck(g);
-        float y = Rule(g, End - 42);
+        float y = Rule(g, End - 40);
         Centred(g, $"Experimental, made for the passive tree of {timeless.Tree}. Compare it with the game before you buy a jewel for it.", 16, Hint, y + 10);
         DrawBottom(g, End);
     }
@@ -198,7 +202,35 @@ class TimelessView : PanelView
 
     // ---- The maps.
 
-    private static PointF OnTree(float x, float y) => new(Left + Map / 2 + x / Half * Map / 2, Top + Map / 2 + y / Half * Map / 2);
+    private static readonly RectangleF Square = new(Left, Top, Map, Map);
+    private float TreeScale => Map / 2 / Half * zoom;
+    private PointF OnTree(float x, float y) => new(Left + Map / 2 + (x - middle.X) * TreeScale, Top + Map / 2 + (y - middle.Y) * TreeScale);
+
+    /// What is under the mouse stays there.
+    private void Zoom(int steps)
+    {
+        float x = Pointer.X - Left - Map / 2, y = Pointer.Y - Top - Map / 2, before = TreeScale;
+        zoom = Math.Clamp(zoom * MathF.Pow(1.3f, steps), 1, Closest);
+        LookAt(middle.X + x / before - x / TreeScale, middle.Y + y / before - y / TreeScale);
+    }
+
+    /// Never past the edge of the tree.
+    private void LookAt(float x, float y)
+    {
+        float room = Half - Half / zoom;
+        middle = new(Math.Clamp(x, -room, room), Math.Clamp(y, -room, room));
+    }
+
+    public override bool Holds(Point at) => zoom > 1 && Square.Contains(Inside(at));
+
+    public override void Pull(float x, float y)
+    {
+        LookAt(middle.X - x / TreeScale, middle.Y - y / TreeScale);
+        Change();
+    }
+
+    /// For tests.
+    public (float Zoom, PointF Middle) Looks => (zoom, middle);
 
     private PointF OnNear(float x, float y)
     {
@@ -244,43 +276,86 @@ class TimelessView : PanelView
 
     private void DrawTree(Graphics g)
     {
-        tree ??= Background(Map, Map, b =>
+        if (tree is null || treeOf != (zoom, middle))
         {
-            b.TranslateTransform(-Left, -Top);
-            DrawDots(b, OnTree, _ => true, 0.8f, [0.9f, 1.8f, 2.6f, 0]);
-        });
+            tree?.Dispose();
+            treeOf = (zoom, middle);
+            float large = MathF.Sqrt(zoom), half = Half / zoom + 300;
+            tree = Background(Map, Map, b =>
+            {
+                b.Clear(Rgb(0x0a0907));
+                b.TranslateTransform(-Left, -Top);
+                DrawDots(b, OnTree, d => Math.Abs(d[0] - middle.X) < half && Math.Abs(d[1] - middle.Y) < half, 0.8f * large, [0.9f * large, 1.8f * large, 2.6f * large, 0]);
+            });
+        }
         Put(g, tree, Left, Top);
+        Spots.Add(new(Square, Wheel: Zoom));
+        var whole = g.Save();
+        g.SetClip(Square);
         foreach (var start in timeless.Starts)
         {
-            // Outside of the tree, on the side where the class starts.
-            float far = MathF.Sqrt(start.X * (float)start.X + start.Y * start.Y), w = Width(g, start.Name, 15), dx = start.X / far, dy = start.Y / far;
-            bool side = MathF.Abs(dx) > 0.5f;
-            float x = side ? dx < 0 ? Left : Left + Map - w : Left + Map / 2 - w / 2, y = side ? Top + Map / 2 + MathF.Sign(dy) * (Map / 2 - 12) : Top + Map / 2 + MathF.Sign(dy) * (Map / 2 + 4);
-            using (var back = new SolidBrush(Color.FromArgb(200, 0, 0, 0))) g.FillRectangle(back, x - 4, y - 9, w + 8, 18);
+            float w = Width(g, start.Name, 15), x, y;
+            if (zoom > 1) (x, y) = OnTree(start.X, start.Y) is var at ? (at.X - w / 2, at.Y) : default;
+            else
+            {
+                // Outside of the tree, on the side where the class starts.
+                bool side = Math.Abs(start.X) > Math.Abs(start.Y) * 0.6f;
+                x = side ? start.X < 0 ? Left + 8 : Left + Map - w - 8 : Left + Map / 2 - w / 2;
+                y = start.Y < 0 ? Top + 13 : Top + Map - 13;
+            }
             Text(g, start.Name, 15, Hint, x, y);
         }
+        if (socket is not null)
+        {
+            var at = OnTree(socket.X, socket.Y);
+            float reach = Reach * TreeScale;
+            using var glow = new SolidBrush(Color.FromArgb(zoom > 1 ? 24 : 50, 255, 205, 110));
+            using var ring = new Pen(Gold, 1.5f);
+            g.FillEllipse(glow, at.X - reach, at.Y - reach, 2 * reach, 2 * reach);
+            g.DrawEllipse(ring, at.X - reach, at.Y - reach, 2 * reach, 2 * reach);
+        }
+        string? named = null;
+        // From close by, the mouse tells the notables apart.
+        if (zoom > 2)
+            foreach (var (id, notable) in timeless.Notables)
+            {
+                var at = OnTree(notable.X, notable.Y);
+                if (!Square.Contains(at)) continue;
+                if (Hover == "t" + id)
+                {
+                    named = notable.Name;
+                    using var ring = new Pen(Gold, 2);
+                    g.DrawEllipse(ring, at.X - 9, at.Y - 9, 18, 18);
+                }
+                Spots.Add(new(new(at.X - 9, at.Y - 9, 18, 18), Id: "t" + id));
+            }
         JewelSocket? under = null;
+        float size = 6.5f * MathF.Pow(zoom, 0.35f);
         foreach (var s in timeless.Sockets)
         {
             var at = OnTree(s.X, s.Y);
+            if (!Square.Contains(at)) continue;
             var id = "s" + s.Id;
-            bool mine = s == socket, over = Hover == id;
+            bool over = Hover == id, lit = over || s == socket;
             if (over) under = s;
-            if (mine)
-            {
-                float reach = Reach / Half * Map / 2;
-                using var glow = new SolidBrush(Color.FromArgb(50, 255, 205, 110));
-                using var ring = new Pen(Gold, 1.5f);
-                g.FillEllipse(glow, at.X - reach, at.Y - reach, 2 * reach, 2 * reach);
-                g.DrawEllipse(ring, at.X - reach, at.Y - reach, 2 * reach, 2 * reach);
-            }
-            DrawDiamond(g, at.X, at.Y, over || mine ? 8 : 6, mine || over);
-            Spots.Add(new(new(at.X - 10, at.Y - 10, 20, 20), () => Pick(s), Id: id));
+            float r = lit ? size * 1.35f : size, hit = Math.Max(10, size + 2);
+            PointF[] shape = [new(at.X, at.Y - r), new(at.X + r, at.Y), new(at.X, at.Y + r), new(at.X - r, at.Y)];
+            // Blue, to tell them from the rest of the tree: these are what to click.
+            using var fill = new SolidBrush(lit ? Gold : Rgb(0x1d4a63));
+            using var edge = new Pen(lit ? Color.White : Rgb(0x7fc4e8), 1.6f);
+            g.FillPolygon(fill, shape);
+            g.DrawPolygon(edge, shape);
+            Spots.Add(new(new(at.X - hit, at.Y - hit, 2 * hit, 2 * hit), () => Pick(s), Id: id));
         }
-        var text = (under ?? socket) is { } shown ? "Near " + timeless.Near(shown) : "Click the jewel socket you use";
-        float size = 18;
-        while (size > 13 && Width(g, text, size) > Map) size--;
-        Text(g, text, size, under is not null ? Gold : socket is null ? Problem : Name, Left + (Map - Width(g, text, size)) / 2, Top + Map + 19);
+        g.Restore(whole);
+        using (var frame = new Pen(Line, 1.5f)) g.DrawRectangle(frame, Square.X, Square.Y, Square.Width, Square.Height);
+
+        var text = under is null && named is not null ? named : (under ?? socket) is { } shown ? "Near " + timeless.Near(shown) : "Click the jewel socket you use";
+        float high = 18;
+        while (high > 13 && Width(g, text, high) > Map) high--;
+        void Below(string line, float tall, Color ink, float y) => Text(g, line, tall, ink, Left + (Map - Width(g, line, tall)) / 2, y);
+        Below(text, high, under is not null || named is not null ? Gold : socket is null ? Problem : Name, Top + Map + 18);
+        Below(zoom > 1 ? "Scroll to zoom, drag to move" : "Scroll to zoom in", 15, Hint, Top + Map + 38);
     }
 
     /// The notables are numbered here as on the list.
@@ -306,8 +381,8 @@ class TimelessView : PanelView
             });
         }
         Put(g, near, Left, AroundTop);
-        var middle = OnNear(socket.X, socket.Y);
-        DrawDiamond(g, middle.X, middle.Y, 11, true);
+        var centre = OnNear(socket.X, socket.Y);
+        DrawDiamond(g, centre.X, centre.Y, 11, true);
 
         var turned = Turned();
         int pointed = -1;
@@ -496,7 +571,7 @@ class TimelessView : PanelView
         }
         DrawBar(g, WantedTop, WantedHigh, wantedTop, shown, list.Count);
 
-        Rule(g, until - 2);
+        using (var line = new SolidBrush(Color.FromArgb(90, Line))) g.FillRectangle(line, Right - 8, until + 5, ListWide + 12, 1);
         y = until + 28;
         if (busy) { DrawBusy(g, y + 30, time); return; }
         if (socket is null) { Words(g, "Click your jewel socket on the tree.", y, Problem); return; }

@@ -2,6 +2,11 @@
 
 PoETool shows this list in its settings window. One short line for each change.
 
+## 0.1.19 (January 1)
+- Timeless jewels: the passive tree now stays inside its frame. Scroll to zoom in on your socket, drag to move around.
+- Timeless jewels: jewel sockets are blue, so they are easier to find, and zoomed in you can point at a notable to see its name.
+- Fixed: on some items with a small tooltip, the price check stretched the first and last letters of the name.
+
 ## 0.1.18 (January 1)
 - Settings: a new "Experimental features" switch, off by default, for trying things that may still have mistakes.
 - Experimental: see what a timeless jewel changes around your jewel socket. Press Alt+J, or price check the jewel.

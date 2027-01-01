@@ -872,6 +872,20 @@ static class PriceTest
             Save(view, "socket");
             await Click("s" + spot.Id);
             Save(view, "picked");
+            // What is under the mouse stays there while zooming; dragging stops at the edge, and all the way out is as before.
+            var there = At("s" + spot.Id);
+            view.Wheel(there, 5);
+            var now = At("s" + spot.Id);
+            Check($"zoomed in: {view.Looks}, the socket went from {there} to {now}", view.Looks.Zoom > 3 && Math.Abs(now.X - there.X) < 3 && Math.Abs(now.Y - there.Y) < 3);
+            Save(view, "zoomed");
+            Check("a drag on the map moves the map", view.Holds(there));
+            view.Pull(new Size(-40, 60));
+            var moved = At("s" + spot.Id);
+            Check($"dragged: to {moved}", Math.Abs(moved.X - now.X + 40) < 3);
+            view.Pull(new Size(0, 90000));
+            Save(view, "edge");
+            view.Wheel(there, -20);
+            Check($"and out again: {view.Looks}", view.Looks is { Zoom: 1, Middle: { X: 0, Y: 0 } } && !view.Holds(there));
             foreach (var want in new[] { "Steel Bastion", "Fiery Leadership" })
             {
                 await Click("boxWords");

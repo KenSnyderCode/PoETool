@@ -16,7 +16,9 @@ partial class PriceView : PanelView
     /// How far the diamonds and the boxes are from the sides of the tooltip.
     private const float TickIn = 91, ChipIn = 45;
     /// How much of the frame with the name its ends take, with the pin.
-    private const float FrameEnd = 42;
+    private const float FrameEnd = 32;
+    /// Where its ends are cut off on this tooltip, left and right.
+    private (int, int)? ends;
 
     private static readonly Color Tick = Rgb(0x75603a), On = Rgb(0x8f8fff), Off = Rgb(0x5d5d99), Unique = Rgb(0xe0813f), Gem = Rgb(0x1ba29b), Better = Rgb(0x7fe07f), Worse = Rgb(0xff8a70);
 
@@ -393,24 +395,49 @@ partial class PriceView : PanelView
     private void DrawTooltip(Graphics g, int wide)
     {
         if (tooltip is null) return;
-        int left = (int)(tooltipLeft * Scale), right = left + tooltip.Width, head = Math.Min(spot!.Head, tooltip.Height), end = Math.Min((int)(FrameEnd * Scale), tooltip.Width / 3);
+        int left = (int)(tooltipLeft * Scale), right = left + tooltip.Width, head = Math.Min(spot!.Head, tooltip.Height);
         if (left <= 0) { g.DrawImage(tooltip, new Rectangle(0, 0, tooltip.Width, tooltip.Height)); return; }
+        ends ??= (FrameEndOf(tooltip, head, false), FrameEndOf(tooltip, head, true));
+        var (first, second) = ends.Value;
         var before = g.Save();
         g.InterpolationMode = InterpolationMode.NearestNeighbor;
         g.PixelOffsetMode = PixelOffsetMode.Half;
         void Part(int from, int count, int to, int until, int top, int bottom) => g.DrawImage(tooltip, new Rectangle(to, top, until - to, bottom - top), new Rectangle(from, top, count, bottom - top), GraphicsUnit.Pixel);
         Part(0, tooltip.Width, left, right, head, tooltip.Height);
-        Part(end, tooltip.Width - 2 * end, left + end, right - end, 0, head);
-        Part(0, end, 0, end, 0, head);
-        Part(tooltip.Width - end, end, wide - end, wide, 0, head);
-        Part(end, 1, end, left + end, 0, head);
-        Part(tooltip.Width - end - 1, 1, right - end, wide - end, 0, head);
+        Part(first, tooltip.Width - first - second, left + first, right - second, 0, head);
+        Part(0, first, 0, first, 0, head);
+        Part(tooltip.Width - second, second, wide - second, wide, 0, head);
+        Part(first, 1, first, left + first, 0, head);
+        Part(tooltip.Width - second - 1, 1, right - second, wide - second, 0, head);
         using (var back = new SolidBrush(Color.FromArgb(TooltipCleaner.Dark, 0, 0, 0)))
         {
             g.FillRectangle(back, 0, head, left, tooltip.Height - head);
             g.FillRectangle(back, right, head, wide - right, tooltip.Height - head);
         }
         g.Restore(before);
+    }
+
+    /// How wide the end of the frame on one side is: up to the gap before the name, which can start right after it. Cut there, no letter is drawn out.
+    private int FrameEndOf(Bitmap picture, int head, bool right)
+    {
+        int usual = (int)(FrameEnd * Scale), reach = (int)(14 * Scale), around = Math.Max(1, (int)(3 * Scale)), best = usual;
+        if (picture.Width < 4 * (usual + reach)) return Math.Min(usual, picture.Width / 3);
+        // Between the lines above and below the name, which go all the way.
+        int Brightest(int x)
+        {
+            int most = 0;
+            for (int y = head * 3 / 10; y < head * 7 / 10; y++)
+                if (picture.GetPixel(right ? picture.Width - 1 - x : x, y) is var c) most = Math.Max(most, Math.Max(c.R, Math.Max(c.G, c.B)));
+            return most;
+        }
+        var seen = Enumerable.Range(0, usual + reach + around + 1).Select(Brightest).ToArray();
+        float least = float.MaxValue;
+        for (int x = usual - reach; x <= usual + reach; x++)
+        {
+            float score = seen[(x - around)..(x + around + 1)].Max() + Math.Abs(x - usual) / Scale;
+            if (score < least) (least, best) = (score, x);
+        }
+        return best;
     }
 
     private float Compose(Graphics g, double time, int rows)
