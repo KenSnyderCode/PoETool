@@ -626,8 +626,6 @@ class TimelessView : PanelView
         g.Restore(before);
     }
 
-    /// For tests: where something to click is, in the panel at 1440 pixels.
-    public PointF Middle(string id) => Spots.Last(s => s.Id == id).Area is var a ? new(a.X + a.Width / 2, a.Y + a.Height / 2) : default;
 
     public override void Dispose()
     {

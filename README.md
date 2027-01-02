@@ -28,7 +28,7 @@ A `*` means I had to borrow the weight from another item type.
 Pick the mods you care about, change the numbers if you want, hit Search. Currency and uniques show their poe.ninja price
 right away. You can also turn on one-click travel to the seller's hideout in the settings.
 Totals let you search for what matters instead of one exact mod: all resistances, all attributes, added damage to attacks or
-damage as extra, whatever type it is.
+damage as extra, whatever type it is. "Buyout price" limits what sellers ask, in any of the trade site's currencies.
 
 Drag the panel by the item's name to move it. Click its pin to keep it open, so you can check another item and compare them.
 Hover an underlined word to see what it means.

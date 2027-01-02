@@ -1,6 +1,7 @@
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Drawing.Text;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 
 namespace PoETool;
@@ -26,7 +27,15 @@ partial class PriceView : PanelView
 
     private readonly TradeData data;
     private TradeItem item;
-    private List<TradePreset> presets;
+    private List<TradePreset> presets
+    {
+        get;
+        [MemberNotNull(nameof(presets))]
+        set { field = value; foreach (var p in value) p.Price = price; }
+    }
+    /// The same for every tab, and it stays when those are made anew.
+    private readonly PriceLimit price = new();
+    private bool pricesOpen;
     /// What an unidentified unique can turn out to be, with its price in exalted; empty when that is known.
     private readonly List<(UniqueKind Kind, double? Price)> choices = [];
     private UniqueKind? chosen;
@@ -361,6 +370,9 @@ partial class PriceView : PanelView
         return hidden.Count <= MostHidden ? ([.. here, .. hidden], []) : (here, hidden);
     }
 
+    /// For tests: what a search would ask for.
+    public System.Text.Json.Nodes.JsonObject Asked => tab.Request();
+
     /// For tests: what those say.
     public IEnumerable<string> RowTexts => Rows() is var (here, hidden) ? here.Select(f => f.Shown).Concat(hidden.Select(f => "(more) " + f.Shown)) : [];
 
@@ -369,7 +381,8 @@ partial class PriceView : PanelView
     /// Draws everything as it is now. `corner` is where it goes in the Game.
     public override Bitmap Draw(double time, out Point corner)
     {
-        int rows = Math.Min(MostRows, result?.Offers.Count ?? 0);
+        // The list of currencies takes the place of some, so that the panel does not move under the mouse.
+        int rows = Math.Min(pricesOpen ? MostRows - 5 : MostRows, result?.Offers.Count ?? 0);
         float height;
         using (var none = new Bitmap(1, 1))
         using (var g = Graphics.FromImage(none))
@@ -492,7 +505,7 @@ partial class PriceView : PanelView
 
         y = Rule(g, y);
         y = DrawTabs(g, y);
-        y = DrawTerms(g, y + 7);
+        y = DrawPrice(g, DrawTerms(g, y + 7));
         y = Rule(g, y);
         if (IsTimeless) y = DrawButton(g, y, "What it changes on your tree", ShowJewels, "jewels") + 4;
         y = DrawUsual(g, y);
@@ -614,14 +627,14 @@ partial class PriceView : PanelView
                 (ink, border, back) = value.Value > f.Whole != f.LowerIsBetter ? (Better, Rgb(0x4c8f4c), Rgb(0x0c1a0c)) : (Worse, Rgb(0x96503f), Rgb(0x1f0e0a));
             else (ink, border) = (Color.White, Rgb(0x8a8a8a));
         }
-        else if (typing?.Filter == f) text = typing.Text;
+        else if (typing?.What == (object)f) text = typing.Text;
         else if (!f.HasLimit && !f.AnyValue) return;
         else if (!f.HasLimit) text = "any";
         else text = f.Min is { } min ? f.Max is { } max ? min == max ? "= " + Number(min) : $"{Number(min)} to {Number(max)}" : (joined ? "Σ " : "≥ ") + Number(min) : "≤ " + Number(f.Max!.Value);
 
         float w = Math.Max(58, Width(g, text, 18) + 12), h = 25;
         var box = new RectangleF(right - w, middle - h / 2, w, h);
-        bool typed = Pointed is null && typing?.Filter == f;
+        bool typed = Pointed is null && typing?.What == (object)f;
         var id = "limit" + tab.Filters.IndexOf(f);
         if (typed) (ink, border, back) = (Color.White, Gold, Rgb(0x33270f));
         else if (Hover == id && Pointed is null) (ink, border) = (Gold, LineBright);
@@ -637,9 +650,11 @@ partial class PriceView : PanelView
 
     // ---- Typing a limit.
 
-    private class Entry(TradeFilter filter, string text)
+    /// `what` the number belongs to, and what takes it when it is done; false when it is no good.
+    private class Entry(object what, string text, Func<string, bool> take)
     {
-        public readonly TradeFilter Filter = filter;
+        public readonly object What = what;
+        public readonly Func<string, bool> Take = take;
         public string Text = text;
         /// Nothing has been typed yet.
         public bool Fresh = true;
@@ -653,7 +668,12 @@ partial class PriceView : PanelView
     private void StartTyping(TradeFilter f)
     {
         string Shown(double v) => v.ToString("0.##", CultureInfo.InvariantCulture);
-        typing = new(f, f.Min is { } min ? f.Max is { } max && max != min ? $"{Shown(min)}-{Shown(max)}" : Shown(min) : f.Max is { } most ? Shown(most) : "");
+        typing = new(f, f.Min is { } min ? f.Max is { } max && max != min ? $"{Shown(min)}-{Shown(max)}" : Shown(min) : f.Max is { } most ? Shown(most) : "", typed =>
+        {
+            if (!f.Type(typed)) return false;
+            TurnOn(f);
+            return true;
+        });
     }
 
     public override void Type(char typed)
@@ -670,11 +690,7 @@ partial class PriceView : PanelView
     {
         if (typing is not { } done) return;
         typing = null;
-        if (keep && !done.Fresh && done.Filter.Type(done.Text))
-        {
-            TurnOn(done.Filter);
-            Touch();
-        }
+        if (keep && !done.Fresh && done.Take(done.Text)) Touch();
         Change();
     }
 
@@ -741,6 +757,117 @@ partial class PriceView : PanelView
         return y;
     }
 
+    // ---- What the sellers ask.
+
+    private const string Least = "price min", Most = "price max";
+
+    /// A line of its own: the switch, the currency with the trade site's list behind it, and from how much to how much.
+    private float DrawPrice(Graphics g, float y)
+    {
+        const float Size = 20, High = 32, Before = 24, Gap = 8, Limit = 66, Arrow = 18;
+        const string Label = "Buyout price";
+        float name = Size - 2;
+        float Wide() => Before + Width(g, Label, Size) + 12 + Width(g, price.Name, name) + 16 + Arrow + 2 * (Gap + Limit);
+        while (name > 13 && Wide() > width - 30) name--;
+        float x = (width - Wide()) / 2, middle = y + High / 2, label = Before + Width(g, Label, Size);
+        const string Id = "price", ListId = "price list";
+
+        DrawTick(g, x + 7, middle, 11, price.On);
+        Text(g, Label, Size, price.On ? Color.White : Hover == Id ? Rgb(0xcfc4ab) : Rgb(0x8a857b), x + Before, middle);
+        Spots.Add(new(new(x - 6, y, label + 12, High), () => { price.On = !price.On; Touch(); }, Id: Id));
+        x += label + 12;
+
+        var box = new RectangleF(x, middle - 13, Width(g, price.Name, name) + 16 + Arrow, 26);
+        DrawBox(g, box, Hover == ListId || pricesOpen, false);
+        Text(g, price.Name, name, Hover == ListId ? Gold : price.On ? Rgb(0xf3ead6) : Rgb(0x8a8272), x + 8, middle);
+        float tip = box.Right - 13, way = pricesOpen ? -1 : 1;
+        using (var arrow = new SolidBrush(Hover == ListId ? Gold : Tick)) g.FillPolygon(arrow, new PointF[] { new(tip - 5, middle - 3 * way), new(tip + 5, middle - 3 * way), new(tip, middle + 4 * way) });
+        Spots.Add(new(box, () =>
+        {
+            pricesOpen = !pricesOpen;
+            if (pricesOpen) _ = LoadCurrencies();
+        }, Id: ListId));
+        x = box.Right + Gap;
+        foreach (bool most in new[] { false, true })
+        {
+            DrawPriceLimit(g, new(x, middle - 13, Limit, 26), most);
+            x += Limit + Gap;
+        }
+        y += High;
+        return pricesOpen ? DrawCurrencies(g, y + 2) : y;
+    }
+
+    private void DrawPriceLimit(Graphics g, RectangleF box, bool most)
+    {
+        var id = most ? Most : Least;
+        bool typed = typing?.What is string now && now == id;
+        var value = most ? price.Max : price.Min;
+        var text = typed ? typing!.Text : value?.ToString("0.##", CultureInfo.InvariantCulture) ?? (most ? "max" : "min");
+        float size = 18;
+        while (size > 11 && Width(g, text, size) > box.Width - 8) size--;
+        float x = box.X + (box.Width - Width(g, text, size)) / 2, end = x + Width(g, text, size), middle = box.Y + box.Height / 2;
+        DrawBox(g, box, Hover == id, typed);
+        if (typed && typing!.Fresh && text != "") using (var chosen = new SolidBrush(Rgb(0x7a5a20))) g.FillRectangle(chosen, x - 2, box.Y + 4, end - x + 4, box.Height - 8);
+        Text(g, text, size, typed ? Color.White : Hover == id ? Gold : value is not null && price.On ? Rgb(0xf3ead6) : Rgb(0x8a8272), x, middle);
+        if (typed) using (var caret = new Pen(Color.White, 1.5f)) g.DrawLine(caret, end + 2, box.Y + 5, end + 2, box.Bottom - 5);
+        Spots.Add(new(box, () => TypePrice(most), steps => { if (value is null) return; price.Change(steps, most); Touch(); }, Id: id));
+    }
+
+    private static void DrawBox(Graphics g, RectangleF box, bool over, bool typed)
+    {
+        using (var back = new SolidBrush(typed ? Rgb(0x33270f) : Color.FromArgb(242, 20, 17, 13))) g.FillRectangle(back, box);
+        using var pen = new Pen(typed ? Gold : over ? LineBright : Rgb(0x463a25));
+        g.DrawRectangle(pen, box);
+    }
+
+    private void TypePrice(bool most) =>
+        typing = new(most ? Most : Least, (most ? price.Max : price.Min)?.ToString("0.##", CultureInfo.InvariantCulture) ?? "", typed => price.Type(typed, most));
+
+    public override void FinishAndNext()
+    {
+        bool first = typing?.What is Least;
+        FinishTyping();
+        if (!first) return;
+        TypePrice(true);
+        Change();
+    }
+
+    private void PickCurrency(int which)
+    {
+        price.Pick(which);
+        pricesOpen = false;
+        Touch();
+    }
+
+    private async Task LoadCurrencies()
+    {
+        await Logos.Load(PriceLimit.Currencies.Select(c => c.Id).OfType<string>().Where(id => !id.Contains('_')));
+        Change();
+    }
+
+    private float DrawCurrencies(Graphics g, float y)
+    {
+        const float High = 29;
+        var all = PriceLimit.Currencies;
+        int rows = (all.Length + 1) / 2;
+        float wide = (width - 48) / 2;
+        for (int i = 0; i < all.Length; i++)
+        {
+            // Down the left side first, as on the trade site.
+            float x = 24 + i / rows * wide, top = y + i % rows * High, middle = top + High / 2;
+            var id = "currency " + all[i].Name;
+            bool on = i == price.Currency;
+            if (Hover == id || on) Glow(g, x, top, wide, High, Hover == id ? 76 : 40);
+            if (all[i].Id is { } currency && Logos[currency] is { } logo) DrawPicture(g, logo, x + 18, middle, 24, 24, 255);
+            float size = 18;
+            while (size > 13 && Width(g, all[i].Name, size) > wide - 42) size--;
+            Text(g, all[i].Name, size, on ? Gold : Hover == id ? Rgb(0xe8dfcc) : Pale, x + 36, middle);
+            int which = i;
+            Spots.Add(new(new(x, top, wide, High), () => PickCurrency(which), Id: id));
+        }
+        return y + rows * High + 4;
+    }
+
     // ---- The results.
 
     /// Whoever signed in for the hideouts already only has to search again.
@@ -786,7 +913,7 @@ partial class PriceView : PanelView
         if (offers.Count == 0)
         {
             Centred(g, result.Total > 0 ? "None of the cheapest offers fits" : jewels is not null ? "Nobody sells one of these" : "Nobody sells one like it", 22, Dim(Gold), y + 17);
-            Centred(g, jewels is not null ? "Try the next numbers, or want something else" : "Untick something, or lower a number with the mouse wheel", 17, Dim(Hint), y + 42);
+            Centred(g, jewels is not null ? "Try the next numbers, or want something else" : price.Asks ? "Untick something, or change the buyout price" : "Untick something, or lower a number with the mouse wheel", 17, Dim(Hint), y + 42);
             return y + 56;
         }
 

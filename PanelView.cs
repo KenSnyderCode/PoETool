@@ -149,6 +149,8 @@ abstract class PanelView : IDisposable
     public virtual bool IsTyping => false;
     public virtual void Type(char typed) { }
     public virtual void FinishTyping(bool keep = true) { }
+    /// Tab: to the next number, if there is one right after it.
+    public virtual void FinishAndNext() => FinishTyping();
 
     public bool IsClickable(Point at) => At(at)?.Click is not null;
 
@@ -180,6 +182,10 @@ abstract class PanelView : IDisposable
 
     protected Spot? At(Point at, Func<Spot, bool>? which = null) =>
         Spots.LastOrDefault(s => s.Area.Contains((at.X - Origin.X) / Scale, (at.Y - Origin.Y) / Scale) && (which is null || which(s)));
+
+    /// For tests: where something to click on is, as last drawn, and whether it is there.
+    public PointF Middle(string id) => Spots.Last(s => s.Id == id).Area is var a ? new(a.X + a.Width / 2, a.Y + a.Height / 2) : default;
+    public bool Has(string id) => Spots.Any(s => s.Id == id);
 
     // ---- Pieces of text with the currency's own picture behind a price.
 

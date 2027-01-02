@@ -9,7 +9,7 @@ installation beside the real one.
 - Tray icon: double-click for settings, right-click to quit or open the debug folder. With "Keep screenshots"
   ticked, that folder holds full game screenshots of the last 20 reads
 - Names for the price check after a patch: `python tools/build_trade.py`. Tests without the game or the trade site,
-  see `PriceTest.cs`: `--trade`, `--sums`, `--spot`, `--panel`, `--live`, `--limits`, `--travel`, `--stash`, `--ritual`, `--runes`, `--market`, `--timeless`, `--sounds`, `--scale`, `--hotkey`
+  see `PriceTest.cs`: `--trade`, `--sums`, `--spot`, `--panel`, `--live`, `--price`, `--limits`, `--travel`, `--stash`, `--ritual`, `--runes`, `--market`, `--timeless`, `--sounds`, `--scale`, `--hotkey`
 - The passive tree for timeless jewels after a patch: `python tools/build_timeless.py 1_0`, with the newest version of Path of
   Building's tree, then `--timeless` to compare with its tables
 - Explanations of underlined words after a patch: `python tools/build_keywords.py`

@@ -124,12 +124,64 @@ class TradeChoice : TradeTerm
     private void Choose(bool? answer) => (Answer, IsOn) = (answer, answer is not null);
 }
 
+/// What the sellers ask, if the player wants to limit that. It is off until they do.
+class PriceLimit
+{
+    /// The trade site's own list, in its order; null is everything, counted in exalted.
+    public static readonly (string? Id, string Name)[] Currencies =
+    [
+        (null, "Exalted Orb Equivalent"), ("exalted_chaos_divine", "Exalted, Chaos, or Divine Orbs"), ("exalted_divine", "Exalted or Divine Orbs"),
+        ("aug", "Orb of Augmentation"), ("transmute", "Orb of Transmutation"), ("exalted", "Exalted Orb"), ("regal", "Regal Orb"), ("chaos", "Chaos Orb"),
+        ("vaal", "Vaal Orb"), ("alch", "Orb of Alchemy"), ("divine", "Divine Orb"), ("annul", "Orb of Annulment"), ("mirror", "Mirror of Kalandra"),
+    ];
+
+    public bool On;
+    /// Which of those.
+    public int Currency { get; private set; }
+    public double? Min { get; private set; }
+    public double? Max { get; private set; }
+    public string Name => Currencies[Currency].Name;
+    /// Whether it asks for anything.
+    public bool Asks => On && (Currency > 0 || Min is not null || Max is not null);
+
+    public void Pick(int currency) => (Currency, On) = (currency, true);
+
+    /// "50" for this end, "10-50" for both, nothing for any. False when it is no price.
+    public bool Type(string typed, bool most)
+    {
+        var text = typed.Replace(" ", "").Replace(',', '.');
+        static double? Number(string t) => double.TryParse(t, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var n) ? Math.Round(n, 2) : null;
+        if (text == "") { if (most) Max = null; else Min = null; }
+        else if (text.Split('-') is [var a, var b] && Number(a) is { } low && Number(b) is { } high) (Min, Max) = (Math.Min(low, high), Math.Max(low, high));
+        else if (Number(text) is { } n) Set(n, most);
+        else return false;
+        On = true;
+        return true;
+    }
+
+    /// One turn of the mouse wheel.
+    public void Change(int steps, bool most)
+    {
+        if ((most ? Max : Min) is not { } now) return;
+        Set(Math.Max(0, Math.Round(now + steps, 2)), most);
+        On = true;
+    }
+
+    /// The other end gives way when it would leave nothing.
+    private void Set(double to, bool most)
+    {
+        if (most) (Min, Max) = (Min > to ? null : Min, to); else (Min, Max) = (to, Max < to ? null : Max);
+    }
+}
+
 /// One tab: a set of filters to choose from.
 partial class TradePreset
 {
     public required string Name;
     public required TradeItem Item;
     public List<TradeFilter> Filters = [];
+    /// The same one for all tabs.
+    public PriceLimit Price = new();
     private TradeTerm? kindOnly, gemLevel, level, quality, sockets, rarity, tier, area;
     private TradeChoice? corrupted;
     /// Whether this looks for the very base, to craft on.
@@ -221,6 +273,12 @@ partial class TradePreset
         }
         var query = new JsonObject { ["status"] = new JsonObject { ["option"] = "securable" } };
         Set("trade_filters", "collapse", "option", "true"); // One listing for each seller.
+        if (Price.Asks)
+        {
+            if (PriceLimit.Currencies[Price.Currency].Id is { } currency) Set("trade_filters", "price", "option", currency);
+            if (Price.Min is { } least) Set("trade_filters", "price", "min", least);
+            if (Price.Max is { } most) Set("trade_filters", "price", "max", most);
+        }
         if (Item.IsUnique && Item.Name != Item.Base) query["name"] = Item.Name;
         if (kindOnly is { IsOn: true }) Set("type_filters", "category", "option", Kinds[Item.Category].Id); else query["type"] = Item.Base;
         if (Item.IsUnique && Item.Name == Item.Base) Set("type_filters", "rarity", "option", "unique");
@@ -265,8 +323,8 @@ partial class TradePreset
             {
                 bool any = !f.HasLimit || cheap && f.Sources.Count == 1 && sum.Values.All(v => v == 1);
                 var limits = new JsonObject();
-                if (f.Min is { } least) limits["min"] = least;
-                if (f.Max is { } most) limits["max"] = most;
+                if (f.Min is { } low) limits["min"] = low;
+                if (f.Max is { } high) limits["max"] = high;
                 groups.Add(any ? new JsonObject { ["type"] = "count", ["value"] = new JsonObject { ["min"] = 1 }, ["filters"] = new JsonArray([.. sum.Keys.Select(id => One(f, id))]) }
                     : new JsonObject { ["type"] = "weight", ["value"] = limits, ["filters"] = new JsonArray([.. sum.Select(s => new JsonObject { ["id"] = s.Key, ["value"] = new JsonObject { ["weight"] = s.Value } })]) });
             }

@@ -2,6 +2,9 @@
 
 PoETool shows this list in its settings window. One short line for each change.
 
+## 0.1.20 (January 1)
+- Price check: limit the buyout price, with the same currencies as the trade site and a lowest and highest price. Off until you use it.
+
 ## 0.1.19 (January 1)
 - Timeless jewels: the passive tree now stays inside its frame. Scroll to zoom in on your socket, drag to move around.
 - Timeless jewels: jewel sockets are blue, so they are easier to find, and zoomed in you can point at a notable to see its name.

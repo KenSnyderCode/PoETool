@@ -46,6 +46,11 @@ static class PriceTest
                 Panel(Data(), item, answers, Directory.CreateDirectory(results).FullName, steps, font).GetAwaiter().GetResult();
                 return 0;
 
+            // PoETool --price item.item answers folder: the limits for what sellers ask, clicked and typed, with pictures.
+            case ["--price", var priced, var replies, var target]:
+                File.WriteAllLines(Path.Combine(Directory.CreateDirectory(target).FullName, "price.txt"), BuyoutTest(Data(), priced, replies, target, font).GetAwaiter().GetResult());
+                return 0;
+
             // PoETool --market answer.json shots folder: the currency prices and their button, on pictures of the game.
             case ["--market", var saved, var shots, var into]:
                 File.WriteAllLines(Path.Combine(Directory.CreateDirectory(into).FullName, "market.txt"), MarketTest(Data(), saved, shots, into, font).GetAwaiter().GetResult());
@@ -1224,6 +1229,107 @@ static class PriceTest
             answer.Headers.Add("x-rate-limit-ip-state", search ? "1:10:0,1:60:0" : "1:4:0");
             return answer;
         }
+    }
+
+    private static async Task<List<string>> BuyoutTest(TradeData data, string itemPath, string answers, string folder, string font)
+    {
+        var lines = new List<string>();
+        void Check(string what, bool good) => lines.Add($"{(good ? "ok   " : "WRONG")}  {what}");
+        using var screen = Load(Path.ChangeExtension(itemPath, ".png"));
+        var item = TradeItem.Parse(File.ReadAllText(itemPath), data);
+        var middle = new Point(screen.Width / 2, screen.Height / 2);
+        var asked = Path.Combine(answers, "asked.txt");
+        File.Delete(asked);
+        using var view = new PriceView(item, data, screen, TooltipSpot.Find(screen, item, middle), middle, new TradeSite(data, new Pretend(answers)), new CurrencyPictures(data.Currencies, Path.Combine(answers, "currency")), Known, font);
+        float scale = TooltipSpot.Scale(screen.Height);
+        int pictures = 0;
+        void Save(string name)
+        {
+            using var picture = view.Draw(0.3, out var corner);
+            using var whole = (Bitmap)screen.Clone();
+            using (var g = Graphics.FromImage(whole)) g.DrawImage(picture, new Rectangle(corner, picture.Size));
+            whole.Save(Path.Combine(folder, $"{pictures++:00}-{name}.png"));
+        }
+        Point At(string id) { using var _ = view.Draw(0, out var __); var m = view.Middle(id); return new((int)(m.X * scale) + view.Inset.X, (int)(m.Y * scale) + view.Inset.Y); }
+        bool Has(string id) { using var _ = view.Draw(0, out var __); return view.Has(id); }
+        void Write(string text) { foreach (var c in text) view.Type(c); }
+        string Price() => view.Asked["query"]!["filters"]!["trade_filters"]!["filters"]!["price"]?.ToJsonString() ?? "none";
+        void Is(string what, string expected) => Check($"{what}: {Price()}", Price() == expected);
+
+        Is("off at first", "none");
+        Save("start");
+        view.Click(At("price"));
+        Is("switched on without a limit", "none");
+        view.Click(At("price"));
+        view.Click(At("price min"));
+        Check("a click on the box types into it", view.IsTyping);
+        Write("10");
+        Save("typing");
+        view.FinishAndNext();
+        Check("Tab goes on to the other one", view.IsTyping);
+        Write("50");
+        view.FinishAndNext();
+        Check("and ends there", !view.IsTyping);
+        Is("from 10 to 50, in exalted", """{"min":10,"max":50}""");
+        view.Click(At("price list"));
+        await Task.Delay(1500);
+        Save("list");
+        foreach (var (currency, name) in PriceLimit.Currencies)
+        {
+            if (!Has("currency " + name)) view.Click(At("price list"));
+            view.Click(At("currency " + name));
+            Is(name, currency is null ? """{"min":10,"max":50}""" : $$"""{"option":"{{currency}}","min":10,"max":50}""");
+            Check("the list is closed again", !Has("currency " + name));
+        }
+        view.Click(At("price list"));
+        view.Click(At("currency Divine Orb"));
+        view.Wheel(At("price max"), -1);
+        Is("the mouse wheel", """{"option":"divine","min":10,"max":49}""");
+        view.Click(At("price min"));
+        Write("60");
+        view.FinishTyping();
+        Is("more than the most, which gives way", """{"option":"divine","min":60}""");
+        view.Click(At("price max"));
+        Write("2.5-1");
+        view.FinishTyping();
+        Is("both in one", """{"option":"divine","min":1,"max":2.5}""");
+        view.Click(At("price max"));
+        Write("7-");
+        view.FinishTyping();
+        Is("no price stays as it was", """{"option":"divine","min":1,"max":2.5}""");
+        view.Click(At("price max"));
+        Write("9");
+        view.FinishTyping(false);
+        Is("so does Esc", """{"option":"divine","min":1,"max":2.5}""");
+        await view.Search();
+        await view.Pictures;
+        Save("found");
+        Check("the search asks for it", File.ReadAllText(asked).Contains("""price":{"option":"divine","min":1,"max":2.5}"""));
+        int high = view.Place.Height;
+        var button = At("price list");
+        view.Click(button);
+        Save("list over offers");
+        Check($"the list does not move the panel: {high} and {view.Place.Height} high", Math.Abs(high - view.Place.Height) < 12 && Math.Abs(At("price list").Y - button.Y) < 12);
+        view.Click(At("price list"));
+        view.Click(At("price min"));
+        Write("\b");
+        view.FinishTyping();
+        Is("nothing is any", """{"option":"divine","max":2.5}""");
+        Save("changed");
+        view.Click(At("price"));
+        Is("switched off", "none");
+        view.Click(At("price"));
+        Is("and on, as it was", """{"option":"divine","max":2.5}""");
+        if (Has("Similar items") && Has("This base"))
+        {
+            view.Click(At("This base"));
+            Is("the other tab has it too", """{"option":"divine","max":2.5}""");
+        }
+        var page = "";
+        view.OpenWanted += link => page = link;
+        view.Click(At("site"));
+        Check("so does the trade site's page", Uri.UnescapeDataString(page).Contains("""price":{"option":"divine","max":2.5}"""));
+        return lines;
     }
 
     private static List<string> Limits()

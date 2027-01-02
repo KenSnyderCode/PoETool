@@ -231,7 +231,8 @@ class PricePanel : Form
     {
         if (view.IsTyping && !Hotkey.Is(pressed & ~Keys.Shift, key))
         {
-            if (pressed is Keys.Escape or Keys.Enter or Keys.Tab) view.FinishTyping(pressed != Keys.Escape);
+            if (pressed is Keys.Tab) view.FinishAndNext();
+            else if (pressed is Keys.Escape or Keys.Enter) view.FinishTyping(pressed != Keys.Escape);
             // The rest comes back as characters.
             else return false;
             LendKeyboard();
