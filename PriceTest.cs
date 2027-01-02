@@ -1396,6 +1396,20 @@ static class PriceTest
             TradeItem item;
             try { item = TradeItem.Parse(File.ReadAllText(path), data); } catch (FormatException) { continue; }
             foreach (var tab in TradePreset.For(item, data))
+            {
+                var ticked = tab.Filters.Where(f => f.On).ToHashSet();
+                foreach (var f in tab.Filters) f.On = f.Below;
+                int full = TradePreset.Size(tab.Request()), fitted = TradePreset.Size(TradeSite.Fitted(tab).Request);
+                var seller = System.Text.Json.Nodes.JsonNode.Parse(Uri.UnescapeDataString(TradeSite.SellerPage("Test", tab.Request(), "a#1").Split("?q=")[1]))!.AsObject();
+                Check($"{Path.GetFileName(path)} {item.Category}, {tab.Name}: with every total {full} big, then {fitted}, for one seller {TradePreset.Size(seller)}", fitted <= TradePreset.Most && TradePreset.Size(seller) <= TradePreset.Most);
+                foreach (var f in tab.Filters) f.On = ticked.Contains(f);
+                int size = TradePreset.Size(tab.Request());
+                Check($"{Path.GetFileName(path)} {item.Category}, {tab.Name}: the search is {size} big", size <= TradePreset.Most);
+                foreach (var f in tab.Filters.Where(f => f.Below && f.Sum is not null))
+                    Check($"{Path.GetFileName(path)}: {f.Text} counts nothing twice and keeps the item's own implicits", !f.Sum!.Keys.Any(i => i.StartsWith("fractured.") && f.Sum.ContainsKey("explicit." + i[10..])) &&
+                        f.Sources.Where(x => x.Mod.Kind == "implicit").All(x => f.Sum.Keys.Any(i => i.StartsWith("implicit.") && !f.Spare.Contains(i))));
+            }
+            foreach (var tab in TradePreset.For(item, data))
                 foreach (var f in tab.Filters.Where(f => f.Below))
                 {
                     foreach (var other in tab.Filters) other.On = other == f;

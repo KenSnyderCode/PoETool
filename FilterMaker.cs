@@ -364,13 +364,18 @@ class FilterMaker(TradeItem item, TradeData data, double range)
             if (sum.Site is { } site) f.Ids = data.Pseudo(site).Ids["pseudo"];
             else
             {
-                // Fractured ones and implicits are apart to the site; the rest only matters when this item has it that way.
+                // To the site an explicit modifier can be a fractured, crafted or desecrated one too; asked for as well, those would count twice.
+                // Implicits are apart, and the rest only matters when this item has it that way.
                 f.Sum = [];
                 foreach (var (name, count) in sum.Parts)
                 {
-                    var kinds = new[] { "explicit", "fractured", "implicit" }.Concat(has.Where(s => s.Line.Stat.Ref == name && s.Mod.Kind is "rune" or "enchant").Select(s => s.Mod.Kind)).Distinct();
+                    var kinds = new[] { "explicit", "implicit" }.Concat(has.Where(s => s.Line.Stat.Ref == name && s.Mod.Kind is "rune" or "enchant").Select(s => s.Mod.Kind)).Distinct();
                     foreach (var kind in kinds)
-                        foreach (var id in data.ByRef(name, kind, item.Category)?.Ids[kind] ?? []) f.Sum[id] = count;
+                        foreach (var id in data.ByRef(name, kind, item.Category)?.Ids[kind] ?? [])
+                        {
+                            f.Sum[id] = count;
+                            if (kind == "implicit" && !has.Any(s => s.Line.Stat.Ref == name && s.Mod.Kind == kind)) f.Spare.Add(id);
+                        }
                 }
                 if (f.Sum.Count < 2) return;
                 f.Ids = [.. f.Sum.Keys];

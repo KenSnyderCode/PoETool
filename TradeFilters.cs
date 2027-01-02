@@ -43,6 +43,8 @@ partial class TradeFilter
 
     /// A total that the site adds up for the search: the ids of what counts, and for how much.
     public Dictionary<string, double>? Sum;
+    /// Those of them a search that is too big can do without: implicits that this item does not have.
+    public HashSet<string> Spare = [];
     /// Modifiers with the number each has to have exactly; any one of them will do.
     public List<(string Id, int Number)>? OneOf;
     /// It gets a line of its own under the item, also when it is about one line of it.
@@ -263,6 +265,24 @@ partial class TradePreset
     /// more than the site does for those without a login.
     public JsonObject Request(bool cheap = false)
     {
+        var all = Build(cheap, spare: !cheap);
+        return Size(all) <= Most ? all : Build(cheap, spare: false);
+    }
+
+    /// The biggest search the site takes with a login, and how it counts that, as Path of Building found out.
+    public const int Most = 250;
+    public static int Size(JsonObject request)
+    {
+        var query = request["query"]!.AsObject();
+        int size = 20 + 5 * new[] { "name", "type" }.Count(query.ContainsKey);
+        foreach (var group in query["stats"]!.AsArray()) size += (group!["type"]!.GetValue<string>() == "weight" ? 40 : 5) + 5 * group["filters"]!.AsArray().Count;
+        foreach (var (_, group) in query["filters"]!.AsObject())
+            size += 5 + group!["filters"]!.AsObject().Sum(f => f.Key switch { "account" => 150, "price" => 0, _ => 5 });
+        return size;
+    }
+
+    private JsonObject Build(bool cheap, bool spare)
+    {
         var filters = new JsonObject();
         void Set(string group, string name, string part, JsonNode value)
         {
@@ -319,9 +339,11 @@ partial class TradePreset
             if (f.OneOf is { } some)
                 groups.Add(new JsonObject { ["type"] = "count", ["value"] = new JsonObject { ["min"] = 1 }, ["filters"] = new JsonArray([.. some.Select(s => new JsonObject
                     { ["id"] = s.Id, ["value"] = new JsonObject { ["min"] = s.Number, ["max"] = s.Number } })]) });
-            else if (f.Sum is { } sum)
+            else if (f.Sum is { } every)
             {
-                bool any = !f.HasLimit || cheap && f.Sources.Count == 1 && sum.Values.All(v => v == 1);
+                var sum = spare || every.Keys.All(f.Spare.Contains) ? every : every.Where(s => !f.Spare.Contains(s.Key)).ToDictionary();
+                // At least one of it is the same as having any, and adding up costs the site a lot.
+                bool any = !f.HasLimit || f is { Places: Decimals.None, Min: <= 1, Max: null } && sum.Values.All(v => v == 1) || cheap && f.Sources.Count == 1 && sum.Values.All(v => v == 1);
                 var limits = new JsonObject();
                 if (f.Min is { } low) limits["min"] = low;
                 if (f.Max is { } high) limits["max"] = high;

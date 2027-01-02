@@ -2,6 +2,10 @@
 
 PoETool shows this list in its settings window. One short line for each change.
 
+## 0.1.21 (January 1)
+- Price check: searches with several totals are smaller, so the trade site no longer refuses them as too big.
+- Price check: totals no longer ask for fractured modifiers separately, as the trade site already counts them.
+
 ## 0.1.20 (January 1)
 - Price check: limit the buyout price, with the same currencies as the trade site and a lowest and highest price. Off until you use it.
 

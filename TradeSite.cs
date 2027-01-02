@@ -112,6 +112,10 @@ class TradeSite : IDisposable
         var filters = request["query"]!["filters"]!["trade_filters"]!["filters"]!.AsObject();
         filters.Remove("collapse");
         filters["account"] = new JsonObject { ["input"] = seller };
+        // Asking for a seller is a big part of what the site takes. One seller's offers are few, so the rest can be less exact.
+        for (int steps = 1; steps <= LeftOut.Length && TradePreset.Size(request) > TradePreset.Most; steps++) MakeSmaller(request, steps);
+        var groups = request["query"]!["stats"]!.AsArray();
+        while (TradePreset.Size(request) > TradePreset.Most && groups.LastOrDefault(g => g!["type"]!.GetValue<string>() == "weight") is { } sum) groups.Remove(sum);
         return Page(league, request, null);
     }
 
@@ -128,11 +132,10 @@ class TradeSite : IDisposable
         Dictionary<string, string> left;
         bool cheap = false;
         // With the login nothing has to be left out. What is as big as one that was refused goes there right away.
-        bool mayLogin = Login is { IsOn: true }, login = mayLogin && CountFilters(preset.Request()) is var (mods, others) && mods + others >= refused;
+        bool mayLogin = Login is { IsOn: true }, login = mayLogin && TradePreset.Size(preset.Request()) >= refused;
         while (true)
         {
-            var asked = preset.Request(cheap);
-            left = MakeSmaller(asked, mayLogin ? 0 : small);
+            (var asked, left) = Fitted(preset, cheap, mayLogin ? 0 : small);
             var sent = asked.ToJsonString();
             try
             {
@@ -142,11 +145,11 @@ class TradeSite : IDisposable
             }
             catch (TooComplexException)
             {
-                var (modifiers, rest) = CountFilters(asked);
-                Log($"too complex{(login ? " with login" : "")}: {modifiers} modifiers, {rest} others");
+                int size = TradePreset.Size(asked);
+                Log($"too complex{(login ? " with login" : "")}: {size}");
                 if (login) throw;
                 learnedUntil = DateTime.UtcNow.AddHours(1);
-                refused = Math.Min(refused, modifiers + rest);
+                refused = Math.Min(refused, size);
                 if (mayLogin) login = true;
                 else if (!cheap && !JsonNode.DeepEquals(preset.Request(), preset.Request(cheap: true))) cheap = true;
                 else if (small == LeftOut.Length) throw;
@@ -186,7 +189,7 @@ class TradeSite : IDisposable
         [("misc_filters", "sanctified"), ("misc_filters", "mirrored"), ("misc_filters", "twice_corrupted"), ("misc_filters", "fractured_item"), ("trade_filters", "collapse")],
         [("misc_filters", "corrupted"), ("type_filters", "rarity")],
     ];
-    /// How much of that is left out, and how many things the smallest refused search asked for. Kept for an hour, so that
+    /// How much of that is left out, and how big the smallest refused search was. Kept for an hour, so that
     /// not every search is refused first.
     private int small, refused = int.MaxValue;
     private DateTime learnedUntil;
@@ -206,6 +209,18 @@ class TradeSite : IDisposable
         return left;
     }
 
+    /// The search with at least so many of those steps left out, and more when it would be too big even with a login.
+    public static (JsonObject Request, Dictionary<string, string> Left) Fitted(TradePreset preset, bool cheap = false, int steps = 0)
+    {
+        while (true)
+        {
+            var request = preset.Request(cheap);
+            var left = MakeSmaller(request, steps);
+            if (TradePreset.Size(request) <= TradePreset.Most || cheap && steps >= LeftOut.Length) return (request, left);
+            if (steps < LeftOut.Length) steps++; else cheap = true;
+        }
+    }
+
     /// Whether an offer is what the left out filters asked for.
     private static bool Fits(JsonNode? item, Dictionary<string, string> left)
     {
@@ -221,10 +236,6 @@ class TradeSite : IDisposable
             _ => true,
         });
     }
-
-    /// Adding up costs the site about as much as seven filters more.
-    private static (int Modifiers, int Others) CountFilters(JsonObject request) =>
-        (request["query"]!["stats"]!.AsArray().Sum(g => g!["filters"]!.AsArray().Count + (g["type"]!.GetValue<string>() == "weight" ? 7 : 0)), request["query"]!["filters"]!.AsObject().Sum(g => g.Value!["filters"]!.AsObject().Count));
 
     private async Task<JsonNode> Ask(RateLimit limit, Func<HttpRequestMessage> request, Action<int> waiting, CancellationToken stop, bool login)
     {

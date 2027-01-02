@@ -321,7 +321,7 @@ partial class PriceView : PanelView
         if (result == found) Change();
     }
 
-    private void OpenSite() => Open(TradeSite.Page(league, tab.Request(), stage == Stage.Done ? result?.Id : null));
+    private void OpenSite() => Open(TradeSite.Page(league, TradeSite.Fitted(tab).Request, stage == Stage.Done ? result?.Id : null));
 
     // ---- Which filters go on the item's own lines.
 
