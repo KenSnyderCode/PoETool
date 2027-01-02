@@ -2,6 +2,10 @@
 
 PoETool shows this list in its settings window. One short line for each change.
 
+## 0.1.22 (January 2)
+- Currency prices: now a plain table. Click Name, Price or 7-day change to sort by it, and again to turn the order around.
+- Price check: an unidentified Wide Belt or Hardwood Spear no longer lists the same unique twice, and Raider Plate shows The Road Warrior under its real name.
+
 ## 0.1.21 (January 1)
 - Price check: searches with several totals are smaller, so the trade site no longer refuses them as too big.
 - Price check: totals no longer ask for fractured modifiers separately, as the trade site already counts them.

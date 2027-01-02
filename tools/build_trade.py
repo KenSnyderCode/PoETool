@@ -76,8 +76,9 @@ for item in lines('items.ndjson'):
     icon = item.get('icon') if str(item.get('icon')).startswith('https://') else None
     if item['namespace'] == 'UNIQUE':
         same = uniques.setdefault(item['unique']['base'], [])
-        if any(u['name'] == item['refName'] for u in same): continue
-        same.append({'name': item['refName'], 'icon': icon} | ({'fixed': item['unique']['fixedStats']} if 'fixedStats' in item['unique'] else {}))
+        # A few have an older spelling as `refName`; the game and the trade site use `name`.
+        if any(u['name'] == item['name'] for u in same): continue
+        same.append({'name': item['name'], 'icon': icon} | ({'fixed': item['unique']['fixedStats']} if 'fixedStats' in item['unique'] else {}))
         continue
     if icon: icons.setdefault(item['refName'], icon)
     category = item.get('craftable', {}).get('category')

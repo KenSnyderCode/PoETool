@@ -4,7 +4,8 @@ using System.Globalization;
 
 namespace PoETool;
 
-enum MarketOrder { Price, Rising, Falling }
+/// How the list is sorted: the dearest first, the biggest rise first, and so on. New ones go at the end, as the settings keep the number.
+enum MarketOrder { Price, Rising, Falling, Cheapest, Name, NameBack }
 
 /// What the currencies are worth now, and how that changed in a week. poe.ninja counts the changes of each in what it is
 /// traded for most, which makes one look dearer that only did not fall as much as a chaos; here they are all in the same.
@@ -88,7 +89,8 @@ class MarketView : PanelView
     private const float Wide = 620, High = 38, ListTop = 134, PriceEnd = 424, ChartLeft = 446, ChartWide = 92, ChangeEnd = Wide - 22;
     private const int Rows = 14, Longest = 30;
     private static readonly Color Name = Rgb(0xd8c79a), Falling = Rgb(0xd2705c);
-    private static readonly string[] UnitNames = ["exalted", "chaos", "divine"];
+    /// The changes are all in this, as they could not be compared otherwise.
+    public const string Unit = "chaos";
 
     private readonly Market market;
     private readonly Settings settings;
@@ -116,16 +118,24 @@ class MarketView : PanelView
     private List<string> Mine => settings.MarketItems ?? [.. Market.Usual];
     private bool Searching => typed.Trim() != "";
 
+    /// For tests.
+    public List<string> Names => Shown();
+
     private List<string> Shown()
     {
         if (Searching) return market.Find(typed);
         var mine = Mine;
-        double Change(string name) => market.Week(name, settings.MarketUnit) is { } week ? week[^1] : settings.MarketOrder == MarketOrder.Rising ? -1 : double.MaxValue;
+        double? Change(string name) => market.Week(name, Unit)?[^1];
+        // Those with nothing to sort by are last either way.
+        List<string> By(Func<string, double?> value, bool most) => [.. mine.OrderBy(n => value(n) is null).ThenBy(n => (value(n) ?? 0) * (most ? -1 : 1)).ThenBy(n => n)];
         return settings.MarketOrder switch
         {
-            MarketOrder.Rising => [.. mine.OrderByDescending(Change)],
-            MarketOrder.Falling => [.. mine.OrderBy(Change)],
-            _ => [.. mine.OrderByDescending(n => market.Price(n) ?? 0)],
+            MarketOrder.Rising => By(Change, true),
+            MarketOrder.Falling => By(Change, false),
+            MarketOrder.Cheapest => By(market.Price, false),
+            MarketOrder.Name => [.. mine.Order()],
+            MarketOrder.NameBack => [.. mine.OrderDescending()],
+            _ => By(market.Price, true),
         };
     }
 
@@ -201,7 +211,8 @@ class MarketView : PanelView
 
     public override Bitmap Draw(double time, out Point corner)
     {
-        const float Whole = ListTop + Rows * High + 40;
+        // Below the list there is only what brings the usual one back.
+        float Whole = ListTop + Rows * High + (settings.MarketItems is null ? 12 : 40);
         var picture = new Bitmap((int)MathF.Ceiling(Wide * Scale), (int)MathF.Ceiling(Whole * Scale), PixelFormat.Format32bppPArgb);
         using (var g = Graphics.FromImage(picture))
         {
@@ -221,8 +232,8 @@ class MarketView : PanelView
         DrawPin(g, Wide - 4, 8, drawn: false);
         Centred(g, "Currency prices", 27, Name, 28);
         Rule(g, 42);
-        DrawBox(g, new(Wide / 2 - 170, 64, 340, 32), time);
-        DrawHeadings(g, 118);
+        DrawBox(g, new(Wide / 2 - 170, 57, 340, 32), time);
+        DrawHeadings(g, ListTop - 17);
 
         var shown = Shown();
         top = Math.Clamp(top, 0, Math.Max(0, shown.Count - Rows));
@@ -239,17 +250,15 @@ class MarketView : PanelView
         }
 
         float end = ListTop + list.Height, middle = end + 21;
-        using (var line = new SolidBrush(Color.FromArgb(60, Line))) g.FillRectangle(line, 24, end + 2, Wide - 48, 1);
-        var age = market.At is { } at ? (DateTime.UtcNow - at).TotalMinutes : -1;
-        Text(g, "poe.ninja, " + (age < 0 ? busy ? "asking…" : "today's list" : age < 2 ? "just now" : $"{age:0} min ago"), 16, Hint, 24, middle);
         if (settings.MarketItems is not null)
         {
+            using (var line = new SolidBrush(Color.FromArgb(60, Line))) g.FillRectangle(line, 24, end + 2, Wide - 48, 1);
             const string Again = "Reset list";
             float w = Width(g, Again, 16);
             Text(g, Again, 16, Hover == "reset" ? Gold : Hint, Wide - 24 - w, middle);
             Spots.Add(new(new(Wide - 34 - w, middle - 13, w + 20, 26), () => { settings.MarketItems = null; settings.Save(); LoadPictures(); }, Id: "reset"));
         }
-        DrawBottom(g, end + 38);
+        DrawBottom(g, end + (settings.MarketItems is null ? 10 : 38));
     }
 
     private void DrawBox(Graphics g, RectangleF box, double time)
@@ -272,53 +281,32 @@ class MarketView : PanelView
         Spots.Add(new(new(box.Right - 32, box.Y, 32, box.Height), () => { typed = ""; Searched(); }, Id: "clear"));
     }
 
+    /// The head of the table. A click sorts by that column, another one turns it around.
     private void DrawHeadings(Graphics g, float middle)
     {
-        var order = settings.MarketOrder;
-        void Heading(string text, float right, string id, bool on, bool up, Color arrow, Action click)
+        const float Top = ListTop - 32, Tall = 30;
+        using (var band = new SolidBrush(Color.FromArgb(150, 0x2a, 0x21, 0x12))) g.FillRectangle(band, 12, Top, Wide - 24, Tall);
+        using (var line = new SolidBrush(Color.FromArgb(150, Line))) g.FillRectangle(line, 12, Top + Tall, Wide - 24, 1);
+        void Heading(string text, float from, float to, float x, bool right, MarketOrder usual, MarketOrder turned, bool usualUp)
         {
-            float w = Width(g, text, 16), x = right - w;
-            Text(g, text, 16, Hover == id ? Gold : on ? Name : Hint, x, middle);
-            if (on) DrawArrow(g, x - 8, middle, up, arrow);
-            Spots.Add(new(new(x - 14, middle - 13, w + 18, 26), () => { click(); settings.Save(); top = 0; }, Id: id));
+            string id = "by " + usual;
+            // What is found goes by how well it fits.
+            bool on = !Searching && settings.MarketOrder is var order && (order == usual || order == turned), over = !Searching && Hover == id;
+            if (over) Glow(g, from, Top, to - from, Tall, 70);
+            float w = Width(g, text, 18);
+            if (right) x -= w;
+            Text(g, text, 18, over ? Gold : on ? Name : Hint, x, middle);
+            if (on) DrawArrow(g, right ? x - 11 : x + w + 11, middle, settings.MarketOrder == usual == usualUp, over ? Gold : Name);
+            Spots.Add(new(new(from, Top, to - from, Tall), Searching ? null : () =>
+            {
+                settings.MarketOrder = settings.MarketOrder == usual ? turned : usual;
+                settings.Save();
+                top = 0;
+            }, Id: id));
         }
-        // What is found goes by its name.
-        bool sorted = !Searching;
-        Heading("Price", PriceEnd, "by price", sorted && order == MarketOrder.Price, false, Name, () => settings.MarketOrder = MarketOrder.Price);
-        if (sorted) DrawMovers(g, middle);
-        // The arrow says which way those at the top went.
-        Heading("7-day change in", ChangeEnd - 32, "by change", sorted && order != MarketOrder.Price, order != MarketOrder.Falling, order == MarketOrder.Falling ? Falling : Rising, () => settings.MarketOrder = order == MarketOrder.Rising ? MarketOrder.Falling : MarketOrder.Rising);
-        var unit = new RectangleF(ChangeEnd - 27, middle - 14, 28, 28);
-        if (Hover == "unit") Glow(g, unit.X - 6, unit.Y, unit.Width + 12, unit.Height, 120);
-        if (Logos[settings.MarketUnit] is { } logo) DrawPicture(g, logo, unit.X + 14, middle, 24, 24, 255);
-        else Text(g, settings.MarketUnit[..1].ToUpperInvariant(), 18, Gold, unit.X + 8, middle);
-        Spots.Add(new(unit, () =>
-        {
-            settings.MarketUnit = UnitNames[(Array.IndexOf(UnitNames, settings.MarketUnit) + 1) % UnitNames.Length];
-            settings.Save();
-        }, Id: "unit"));
-    }
-
-    /// What rose and what fell the most of those on the list. A click puts the others like it below.
-    private void DrawMovers(Graphics g, float middle)
-    {
-        var changes = Mine.Select(n => (Name: n, Week: market.Week(n, settings.MarketUnit))).Where(c => c.Week is not null).Select(c => (c.Name, By: (c.Week![^1] - 1) * 100)).ToList();
-        if (changes.Count == 0) return;
-        float x = 24;
-        foreach (var (name, by, order) in new[] { (changes.MaxBy(c => c.By).Name, changes.Max(c => c.By), MarketOrder.Rising), (changes.MinBy(c => c.By).Name, changes.Min(c => c.By), MarketOrder.Falling) })
-        {
-            bool up = order == MarketOrder.Rising;
-            if (up ? by < 1 : by > -1) continue;
-            string id = "most " + order, text = Percent(by);
-            var ink = Hover == id ? Gold : up ? Rising : Falling;
-            float w = 46 + Width(g, text, 17);
-            if (Hover == id) Glow(g, x - 6, middle - 14, w + 12, 28, 70);
-            DrawArrow(g, x + 4, middle, up, ink);
-            if (ItemPictures.Get(market.Icon(name)) is { } icon) DrawPicture(g, icon, x + 26, middle, 26, 26, 255);
-            Text(g, text, 17, ink, x + 44, middle);
-            Spots.Add(new(new(x - 6, middle - 14, w + 12, 28), () => { settings.MarketOrder = order; settings.Save(); top = 0; }, Id: id));
-            x += w + 26;
-        }
+        Heading("Name", 12, 330, 84, false, MarketOrder.Name, MarketOrder.NameBack, true);
+        Heading("Price", 330, ChartLeft - 11, PriceEnd, true, MarketOrder.Price, MarketOrder.Cheapest, false);
+        Heading("7-day change", ChartLeft - 11, Wide - 12, ChangeEnd, true, MarketOrder.Rising, MarketOrder.Falling, false);
     }
 
     private static string Percent(double change) => (change > 0 ? "+" : "") + change.ToString(Math.Abs(change) >= 1000 ? "#,##0" : "0", CultureInfo.InvariantCulture) + "%";
@@ -367,7 +355,7 @@ class MarketView : PanelView
         while (written.Length > 4 && Width(g, written, size) > left - 84 - 10) written = written[..^2].TrimEnd() + "…";
         Text(g, written, size, over ? Gold : Name, 84, middle);
 
-        if (market.Week(name, settings.MarketUnit) is not { } week) return;
+        if (market.Week(name, Unit) is not { } week) return;
         double change = (week[^1] - 1) * 100;
         var ink = Math.Abs(change) < 1 ? Hint : change > 0 ? Rising : Falling;
         DrawChart(g, week, new(ChartLeft, y + 7, ChartWide, High - 14), ink);

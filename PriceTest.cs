@@ -676,11 +676,33 @@ static class PriceTest
         Check("omens are found", market.Find("omen").Count > 10);
         view.FinishTyping(false);
         Check("Esc empties it", !view.IsTyping);
-        settings.MarketOrder = MarketOrder.Falling;
-        Save("falling");
+        // Each heading sorts by its column, and the other way around when it is clicked again.
+        double Changed(string n) => market.Week(n, MarketView.Unit)?[^1] ?? double.NaN;
+        bool Sorted<T>(Func<string, T> by, bool down)
+        {
+            var values = view.Names.Select(by).Where(v => v is not double.NaN).ToList();
+            return values.Count > 10 && values.SequenceEqual(down ? values.OrderDescending() : values.Order());
+        }
+        foreach (var (x, what, right) in new (int, string, Func<bool>)[]
+        {
+            (100, "name", () => Sorted(n => n, false)), (100, "name back", () => Sorted(n => n, true)),
+            (410, "dearest", () => Sorted(n => market.Price(n)!.Value, true)), (410, "cheapest", () => Sorted(n => market.Price(n)!.Value, false)),
+            (540, "rising", () => Sorted(Changed, true)), (540, "falling", () => Sorted(Changed, false)),
+        })
+        {
+            view.Draw(0, out _).Dispose();
+            var heading = new Point(view.Inset.X + x, view.Inset.Y + 117);
+            view.Move(heading);
+            view.Click(heading);
+            Check("sorted by a click: " + what, right());
+            Save(what.Replace(' ', '-'));
+        }
         settings.MarketOrder = MarketOrder.Price;
+        view.Move(new(-50, -50));
         view.IsPinned = true;
         Save("pinned");
+        settings.MarketItems = [.. Market.Usual.Skip(1)];
+        Save("own-list");
         log.Add($"      longest name: {market.Names.MaxBy(n => n.Length)}, {market.Names.Count()} in all");
         first.Dispose();
         return log;

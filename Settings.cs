@@ -15,9 +15,8 @@ class Settings
     public string MarketHotkey { get; set; } = Hotkey.Name(Hotkey.MarketDefault);
     /// Whether the game's currency exchange has a button for them.
     public bool MarketButton { get; set; } = true;
-    /// Which ones are on that list, null for the usual; what their changes are counted in, and how they are sorted.
+    /// Which ones are on that list, null for the usual, and how they are sorted.
     public List<string>? MarketItems { get; set; }
-    public string MarketUnit { get; set; } = "exalted";
     public MarketOrder MarketOrder { get; set; }
     /// Whether to keep full screenshots of the last reads, to find out why something was misread.
     public bool KeepReads { get; set; }
